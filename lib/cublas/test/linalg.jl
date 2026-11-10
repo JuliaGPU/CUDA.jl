@@ -175,3 +175,74 @@ end
     rdiv!(view(Z, 5:-1:1, :), UpperTriangular(dS))
     @test Array(Z) ≈ (B'[5:-1:1, :] / UpperTriangular(S))[5:-1:1, :]
 end
+
+@testset "triangular operations on views that skip rows" begin
+    n = 4
+    # the first n rows can be addressed by BLAS, every other row can't
+    @testset "$T, rows $rows" for T in (Float32, Float64, ComplexF32), rows in (1:n, 1:2:2n)
+        v(X) = view(X, rows, 1:n)
+
+        A = rand(T, 2n, 2n)
+        for i in 1:n
+            A[rows[i], i] += 4
+        end
+        B = rand(T, 2n, n)
+
+        @test testf((A, B) -> UpperTriangular(v(A)) \ v(B), A, B)
+        @test testf((A, B) -> LowerTriangular(v(A))' \ v(B), A, B)
+        @test testf((A, B) -> UnitUpperTriangular(v(A)) \ v(B)', A, B)
+        @test testf((A, B) -> v(B) / UpperTriangular(v(A)), A, B)
+        @test testf((A, B) -> v(B)' / transpose(LowerTriangular(v(A))), A, B)
+
+        @test testf((A, B) -> UpperTriangular(v(A)) * v(B), A, B)
+        @test testf((A, B) -> transpose(LowerTriangular(v(A))) * v(B), A, B)
+        @test testf((A, B) -> v(B) * UnitUpperTriangular(v(A)), A, B)
+        @test testf((A, B) -> v(B) * LowerTriangular(v(A))', A, B)
+
+        @test testf((A, B) -> copy(ldiv!(LowerTriangular(v(A)), v(B))), A, B)
+        @test testf((A, B) -> copy(lmul!(UpperTriangular(v(A)), v(B))), A, B)
+        @test testf((A, B) -> copy(rdiv!(v(B), UnitLowerTriangular(v(A)))), A, B)
+
+        @test testf(A -> triu(parent(inv(UpperTriangular(v(A))))), A)
+        @test testf(A -> tril(parent(inv(LowerTriangular(v(A))))), A)
+
+        # LinearAlgebra's BLAS calls only take views with contiguous columns
+        if step(rows) == 1
+            @test testf((A, B) -> Symmetric(v(A)) * v(B), A, B)
+            @test testf((A, B) -> v(B)' * Hermitian(v(A), :L), A, B)
+        end
+
+        @testset "vector $vrows" for vrows in (1:n, 1:2:2n, n:-1:1)
+            w(x) = view(x, vrows)
+            b = rand(T, 2n)
+            @test testf((A, b) -> UpperTriangular(v(A)) \ w(b), A, b)
+            @test testf((A, b) -> LowerTriangular(v(A))' \ w(b), A, b)
+            @test testf((A, b) -> copy(ldiv!(UpperTriangular(v(A)), w(b))), A, b)
+            @test testf((A, b) -> v(A) * w(b), A, b)
+            if step(rows) == 1
+                @test testf((A, b) -> UnitLowerTriangular(v(A)) * w(b), A, b)
+                @test testf((A, b) -> Symmetric(v(A)) * w(b), A, b)
+                @test testf((A, b) -> Hermitian(v(A))' * w(b), A, b)
+            end
+        end
+    end
+end
+
+@testset "unit triangular products, $T" for T in (Float32, ComplexF32)
+    S, R = rand(T, 4, 4), rand(T, 4, 4)
+    @test testf((S, R) -> UnitLowerTriangular(S) * UnitUpperTriangular(R), S, R)
+end
+
+@testset "false is a strong zero in products, $T" for T in (Float32, ComplexF32)
+    n = 4
+    nan(d...) = fill(T(NaN), d...)
+    A, B, x = rand(T, n, n), rand(T, n, n), rand(T, n)
+
+    @test testf((C, A, B) -> mul!(C, A, B, false, true), rand(T, n, n), nan(n, n), B)
+    @test testf((C, A, B) -> mul!(C, A, B, true, false), nan(n, n), A, B)
+    @test testf((y, A, x) -> mul!(y, A, x, false, true), rand(T, n), nan(n, n), x)
+    @test testf((y, A, x) -> mul!(y, A, x, true, false), nan(n), A, x)
+    @test testf((C, A, B) -> mul!(C, Symmetric(A), B, true, false), nan(n, n), A, B)
+    @test testf((y, A, x) -> mul!(y, Symmetric(A), x, true, false), nan(n), A, x)
+    @test testf((C, A, B) -> mul!(C, UpperTriangular(A), B), nan(n, n), A, B)
+end
