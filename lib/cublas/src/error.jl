@@ -14,10 +14,19 @@ function Base.showerror(io::IO, err::CUBLASError)
     return
 end
 
-name(err::CUBLASError) = string(err.code)
+# cublasGetStatusName and cublasGetStatusString were added in cuBLAS 11.6.1. this is
+# determined in `__init__`, so that printing an error doesn't need to query the library.
+const status_api = Ref(false)
+has_status_api() = status_api[]
+
+name(err::CUBLASError) =
+    has_status_api() ? unsafe_string(cublasGetStatusName(err)) : string(err.code)
+
+description(err::CUBLASError) =
+    has_status_api() ? unsafe_string(cublasGetStatusString(err)) : legacy_description(err)
 
 ## COV_EXCL_START
-function description(err)
+function legacy_description(err::CUBLASError)
     if err.code == CUBLAS_STATUS_SUCCESS
         "the operation completed successfully"
     elseif err.code == CUBLAS_STATUS_NOT_INITIALIZED

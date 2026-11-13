@@ -3200,12 +3200,10 @@ end
 end
 
 function cublasGetStatusName(status)
-    initialize_context()
     @gcsafe_ccall libcublas.cublasGetStatusName(status::cublasStatus_t)::Cstring
 end
 
 function cublasGetStatusString(status)
-    initialize_context()
     @gcsafe_ccall libcublas.cublasGetStatusString(status::cublasStatus_t)::Cstring
 end
 

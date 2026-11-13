@@ -376,11 +376,15 @@ end
     @test Array(a) == Int32[4]
 end
 
-@testset "issue 1331: repeated initialization failure should stick" begin
+@testset "initialization without a visible GPU" begin
     script = """
         using CUDA, Test
+        # issue 1331: repeated initialization failure should stick
         @test !CUDA.functional()
         @test !CUDA.functional()
+
+        err = cuBLAS.CUBLASError(cuBLAS.CUBLAS_STATUS_INVALID_VALUE)
+        @test occursin("an invalid value was used as an argument", sprint(showerror, err))
     """
 
     proc, out, err = julia_exec(`-e $script`, "CUDA_VISIBLE_DEVICES"=>"-1")
