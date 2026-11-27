@@ -13,6 +13,16 @@ changes to support floors; those are labeled separately below. Patch releases
 are listed as subsections of the minor release they belong to.
 
 
+## v6.7 (unreleased)
+
+*Technically breaking changes*:
+
+- Requires KernelInterface 0.5 (and so KernelAbstractions 0.10.10). `KI.sub_group_size`
+  was removed: code that needs the warp width on the host gets it from
+  `KI.sub_group_sizes(CUDABackend())`, which returns `(32,)`, and requests it when compiling
+  a kernel, with `sub_group_size = 32`. Other widths throw an `ArgumentError`.
+
+
 ## v6.6 (unreleased)
 
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
