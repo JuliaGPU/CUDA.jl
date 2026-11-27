@@ -74,6 +74,11 @@ CUDA 13 driver. Requires CUDA_Runtime_jll 0.26 and CUDNN_jll 9.28.
 - `CUDA.early_gc!(f, false)` runs `f` without the garbage collections that CUDA.jl
   starts when GPU memory use is high, for code that paces collections itself, such as
   training loops ([#3532](https://github.com/JuliaGPU/CUDA.jl/issues/3532)).
+- cuSOLVER's dense wrappers take a `check` keyword: with `check=false`, they skip
+  copying the `info` value back to the host to check it, which waited for all queued
+  GPU work, and the failures it reports go unreported. `cuSOLVER.check_info!(f, false)`
+  makes that the default while `f` runs, including for `LinearAlgebra` functions like
+  `qr`.
 - `CUDA.@time` reports the kernels compiled while running the expression, and the
   share of the time that took. `CUDA.@timed` returns these statistics in the new fields
   `gpu_compiletime` and `gpu_compilestats`, which also counts the kernels loaded into a
