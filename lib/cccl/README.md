@@ -1,8 +1,9 @@
 # CCCL.jl
 
 Julia wrapper for the C parallel library of [NVIDIA CCCL](https://github.com/NVIDIA/cccl)
-(`cccl.c.parallel.v2`, "HostJIT"), providing CUB's device-wide algorithms (reduce, scan,
-segmented reduce, radix sort, merge sort) with operators written in Julia.
+(`cccl.c.parallel.v2`, "HostJIT"), providing CUB's device-wide algorithms (reductions, scans,
+radix, merge and segmented sorts, unique, select and partition) with operators written in
+Julia.
 
 Every combination of algorithm, element types and operator is JIT-compiled on first use.
 Operators are compiled to LLVM IR with GPUCompiler and linked into the CUB kernels, where
