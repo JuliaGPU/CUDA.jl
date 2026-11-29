@@ -5,11 +5,13 @@ abstract type AbstractCUDACompilerParams <: AbstractCompilerParams end
 Base.@kwdef struct CUDACompilerParams <: AbstractCUDACompilerParams
     sm::SMVersion
     ptx::VersionNumber
+    rdc::Bool = false
 end
 
 function Base.hash(params::CUDACompilerParams, h::UInt)
     h = hash(params.sm, h)
     h = hash(params.ptx, h)
+    h = hash(params.rdc, h)
 
     return h
 end
@@ -264,7 +266,7 @@ end
 @noinline function _compiler_config(dev; kernel=true, name=nothing, always_inline=false,
                                          debug_level=Base.JLOptions().debug_level,
                                          arch=nothing, cap=nothing, ptx=nothing,
-                                         codegen=default_codegen, kwargs...)
+                                         codegen=default_codegen, rdc=false, kwargs...)
     codegen in (:nvptx, :nvvm) ||
         throw(ArgumentError("`codegen` must be one of :nvptx, :nvvm; got $(repr(codegen))"))
 
@@ -336,7 +338,7 @@ end
     target = PTXCompilerTarget(; cap=base_version(llvm_sm), ptx=llvm_ptx,
                                  feature_set=llvm_sm.feature_set, backend=codegen,
                                  system_atomics, debuginfo=true, kwargs...)
-    params = CUDACompilerParams(; sm=ptxas_sm, ptx=ptxas_ptx)
+    params = CUDACompilerParams(; sm=ptxas_sm, ptx=ptxas_ptx, rdc)
     CompilerConfig(target, params; kernel, name, always_inline, debug_level)
 end
 
@@ -502,7 +504,8 @@ function assemble(@nospecialize(job::CompilerJob), asm::String, needs_cudadevrt:
         push!(nvlink_opts, "--debug")
     end
     ## relocatable device code
-    if needs_cudadevrt
+    rdc = needs_cudadevrt || job.config.params.rdc
+    if rdc
         push!(ptxas_opts, "--compile-only")
     end
 
@@ -546,10 +549,11 @@ function assemble(@nospecialize(job::CompilerJob), asm::String, needs_cudadevrt:
     # link device libraries, if necessary
     #
     # this requires relocatable device code, which prevents certain optimizations and
-    # hurts performance. as such, we only do so when absolutely necessary.
+    # usually hurts performance. as such, we only do so when absolutely necessary, or when
+    # requested with `rdc=true`.
     # TODO: try LTO, `--link-time-opt --nvvmpath /opt/cuda/nvvm`.
     #       fails with `Ignoring -lto option because no LTO objects found`
-    if !needs_cudadevrt
+    if !rdc
         image = read(ptxas_output)
         rm(ptxas_output)
         return image

@@ -106,6 +106,17 @@ end
     @test_throws ArgumentError kernel(A; ndrange=4, blocks=2)
 end
 
+@testset "relocatable device code" begin
+    @test !CUDABackend().rdc
+    @test !CUDABackend(false, false, false).rdc
+    A = CUDA.zeros(Int, 4)
+    kernel = @test_logs (:debug, r"PTX linker info log") min_level=Base.CoreLogging.Debug match_mode=:any begin
+        KI.@launch CUDABackend(; rdc=true) launch=false ki_fill!(A)
+    end
+    kernel(A; ndrange=4)
+    @test Array(A) == 1:4
+end
+
 # unlike `device!`, `KI.device!` leaves the device that new tasks start on alone
 @testset "task-local device!" begin
     backend = CUDABackend()

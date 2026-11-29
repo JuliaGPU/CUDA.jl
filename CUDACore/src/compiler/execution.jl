@@ -270,7 +270,7 @@ end
 ## high-level @cuda interface
 
 const MACRO_KWARGS = [:dynamic, :launch, :backend]
-const COMPILER_KWARGS = [:kernel, :name, :always_inline, :debug_level, :minthreads, :maxthreads, :blocks_per_sm, :maxregs, :fastmath, :arch, :cap, :ptx, :codegen]
+const COMPILER_KWARGS = [:kernel, :name, :always_inline, :debug_level, :minthreads, :maxthreads, :blocks_per_sm, :maxregs, :fastmath, :arch, :cap, :ptx, :codegen, :rdc]
 const LAUNCH_KWARGS = [:cooperative, :dependent, :blocks, :threads, :clustersize, :shmem,
                        :stream]
 
@@ -887,6 +887,11 @@ The following keyword arguments are supported:
   back-end) or `:nvvm` (NVIDIA's libNVVM, which requires CUDA 13.5). Defaults to the
   `codegen` preference, or `:nvptx`. `:nvvm` does not support `ptx`, as it always targets
   the newest PTX ISA.
+- `rdc`: compile the kernel as relocatable device code (like `nvcc -rdc=true`) and link it
+  with `nvlink`. Functions that are not inlined can then get their own register
+  allocation instead of sharing the kernel's. This can avoid spills in a register-heavy
+  callee, at the cost of saving registers around each call, but the kernel's register
+  count can also increase, which can reduce occupancy. Defaults to `false`.
 
 The output of this function is automatically cached, i.e. you can simply call `cufunction`
 in a hot path without degrading performance. New code will be generated automatically, when

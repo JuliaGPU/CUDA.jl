@@ -11,6 +11,11 @@ using CUDA
                                                   typeof(identity), Tuple{Float32})
         @test job.config.target.fastmath == fastmath
     end
+    for rdc in (false, true)
+        job = EnzymeCore.compiler_job_from_backend(CUDABackend(; rdc),
+                                                  typeof(identity), Tuple{Float32})
+        @test job.config.params.rdc == rdc
+    end
 end
 
 @testset "Make_zero" begin

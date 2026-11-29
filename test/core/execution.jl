@@ -304,6 +304,36 @@ end
 end
 
 
+@testset "relocatable device code" begin
+    @noinline rdc_increment(x) = x + one(x)
+    function rdc_kernel(a)
+        i = threadIdx().x
+        @inbounds a[i] = rdc_increment(a[i])
+        return
+    end
+
+    a = CuArray(Float32.(1:32))
+    @cuda threads=32 rdc=true rdc_kernel(a)
+    @test Array(a) == Float32.(2:33)
+
+    # the option is part of the cache key
+    relocatable = @cuda launch=false rdc=true rdc_kernel(a)
+    whole = @cuda launch=false rdc_kernel(a)
+    @test relocatable !== whole
+
+    # only kernels compiled with the option (or using the device runtime) go through nvlink
+    rdc_linked(a) = (rdc_kernel(a); return)
+    @test_logs (:debug, r"PTX linker info log") min_level=Base.CoreLogging.Debug match_mode=:any begin
+        @cuda launch=false rdc=true rdc_linked(a)
+    end
+    rdc_whole(a) = (rdc_kernel(a); return)
+    logs, _ = Test.collect_test_logs(min_level=Base.CoreLogging.Debug) do
+        @cuda launch=false rdc_whole(a)
+    end
+    @test !any(log -> occursin("PTX linker info log", string(log.message)), logs)
+end
+
+
 @testset "launch failure: opt-in shmem + thread overrun" begin
     # A non-SMEM launch failure on a kernel that opted into dynamic SMEM beyond
     # the non-opt-in ceiling must report the real cause, not a spurious "exceeds
