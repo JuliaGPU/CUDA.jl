@@ -1,6 +1,6 @@
 # Pushes the commit of an approved fork pull request to the branch ci/pr-<N>, which
 # Buildkite builds, and deletes the branches of closed pull requests.
-# See https://github.com/maleadt/buildkite-pr-relay.
+# See https://github.com/JuliaCI/buildkite-pr-relay.
 name: Buildkite relay
 on:
   workflow_run:
@@ -15,6 +15,6 @@ permissions:
   statuses: write
 jobs:
   relay:
-    uses: maleadt/buildkite-pr-relay/.github/workflows/relay.yml@v2
+    uses: JuliaCI/buildkite-pr-relay/.github/workflows/relay.yml@v2
     with:
       pipeline: cuda-dot-jl
