@@ -359,9 +359,7 @@ cudssSetDeviceMemHandler(handle, Ref(handler))
 
 Libraries whose callbacks take other arguments can call [`CUDA.library_alloc`](@ref) and
 [`CUDA.library_free`](@ref) from their own C functions instead, after preparing the devices
-with `library_allocator`. On recent versions of Julia, a `@cfunction` sets up its entry
-point, compiling its function if needed, when it is first called, so call such a callback
-once before installing it, e.g. to allocate zero bytes.
+with `library_allocator`.
 
 These callbacks run inside another library's call, possibly on one of its threads, with the
 context of the device that needs memory current, which may not be the calling task's.
@@ -373,6 +371,23 @@ typically fails its call; calling `CUDA.reclaim()` before calling it again may h
 CUDA.jl's wrappers of driver functions, also the `unchecked_` ones, make the calling task's
 context current, so they can't be used in such callbacks.
 
+These guarantees hold for `library_alloc` and `library_free` themselves, not for how Julia
+enters a C function, or for other callbacks that run during them:
+
+- A `@cfunction` sets up its entry point on its first call, compiling its function if
+  needed. On Julia 1.12 and later, it also looks its function up again on its first call
+  after the world age advanced, that is after code was loaded or a method or constant was
+  defined, and compiles it again if those definitions invalidated its code. Either takes
+  one of Julia's locks, whose release can run pending finalizers, and allocates.
+  `library_allocator` calls its functions once, so call it again after loading code, e.g.
+  whenever a library handle is created. Call callbacks of your own once before installing
+  them, e.g. to allocate zero bytes, and again after loading code.
+- The first call from a thread that Julia hasn't seen, like a worker thread of the library,
+  adopts that thread, which allocates.
+- With the driver's log forwarded (`CUDA.enable_logging`, which `JULIA_DEBUG=CUDA`
+  enables), a driver call that fails, like an allocation that doesn't fit, queues the
+  driver's message, which allocates.
+
 While the stream they are passed is being captured into a graph, `library_alloc` and
 `library_free` fail, so library calls that allocate memory through the handler can't be
 captured. Memory allocated in stream order would become part of the graph, outside of
@@ -383,6 +398,6 @@ after it.
 Without a memory pool (`JULIA_CUDA_MEMORY_POOL=none`), `library_alloc` uses `cuMemAlloc`,
 which needs CUDA.jl's context of the device to be current, and `library_free` waits for the
 work on the stream it is passed, then frees the memory with `cuMemFree`, which also waits
-for all work in CUDA.jl's context of the device. With drivers older than CUDA
-12.8, which can't report a stream's device, the stream passed to `library_alloc` has to
-belong to CUDA.jl's context of the device.
+for all work in CUDA.jl's context of the device. With drivers older than CUDA 12.8, which
+can't report a stream's device, the stream passed to `library_alloc` has to belong to
+CUDA.jl's context of the device.

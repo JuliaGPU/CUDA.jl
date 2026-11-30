@@ -129,8 +129,9 @@ Returns `nothing` if the memory can't be allocated or `stream` is being captured
 `CU_NULL` for zero bytes. As this is meant to be called from inside another library's call,
 it doesn't make a context current or use the task's state, doesn't free memory or collect
 garbage to retry, doesn't run finalizers, doesn't wait for the GPU or yield to other tasks,
-doesn't allocate CPU memory, and doesn't throw. When a library call fails because it
-couldn't allocate memory, calling `CUDA.reclaim()` before retrying it may help.
+doesn't allocate CPU memory (except to queue the driver's message about a failure when its
+log is forwarded, see `CUDA.enable_logging`), and doesn't throw. When a library call fails
+because it couldn't allocate memory, calling `CUDA.reclaim()` before retrying it may help.
 """
 function library_alloc(bytes::Integer, stream::CUstream)
   bytes == 0 && return CU_NULL
@@ -300,6 +301,11 @@ Call this before the library may use these devices, and not from inside a librar
 may create CUDA.jl's context and memory pool of a device (the pool then becomes the device's
 current memory pool), and reads the memory limits. Preparing a device again does nothing.
 Devices stay prepared, and the functions valid, for the rest of the session.
+
+This also calls the functions once, so that Julia sets up their entry points outside of the
+library's calls. On Julia 1.12 and later, that has to happen again after code is loaded or
+methods are defined, so call `library_allocator` again then, e.g. when creating a library
+handle.
 """
 function library_allocator(devs=(device(),))
   init_logging()    # errors in callbacks are reported through the log queue
@@ -317,7 +323,8 @@ function library_allocator(devs=(device(),))
 
   # call the functions once: on recent Julia versions, a `@cfunction` sets up its entry
   # point (and compiles its function if needed) when first called, which would allocate and
-  # take locks inside the library's call
+  # take locks inside the library's call. on Julia 1.12 and later, that happens again on the
+  # first call after the world age advanced, so this only covers the current world
   h = library_handler()
   ptr = Ref{CuPtr{Cvoid}}(CU_NULL)
   ccall(h.device_alloc, Cint, (Ptr{Cvoid}, Ptr{CuPtr{Cvoid}}, Csize_t, CUstream),
