@@ -22,12 +22,14 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: documentation-deploy
-  cancel-in-progress: false
-
 jobs:
   deploy:
+    # One deployment at a time, as they all push to gh-pages. This must be on the job, not
+    # the workflow: every step's commit status starts a run, and a workflow-level group
+    # would let those (otherwise skipped) runs cancel a pending deployment.
+    concurrency:
+      group: documentation-deploy
+      cancel-in-progress: false
     if: |
       github.event_name == 'workflow_dispatch' ||
       (github.event.context == 'buildkite/cuda-dot-jl/books-documentation' &&
