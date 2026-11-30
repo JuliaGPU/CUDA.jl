@@ -121,13 +121,8 @@ function main()
         ]
     )
 
-    return if ci
-        @info "Deploying to GitHub"
-        deploydocs(
-            repo = "github.com/JuliaGPU/CUDA.jl.git",
-            push_preview = true
-        )
-    end
+    # deployment happens in .github/workflows/Documentation.yml
+    return
 end
 
 isinteractive() || main()
