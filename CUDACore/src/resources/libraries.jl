@@ -197,11 +197,15 @@ end
 
 Free the `bytes` of device memory at `ptr` that [`library_alloc`](@ref) allocated, in stream
 order on `stream`. The memory is freed on, and counted for, the device it was allocated on,
-whichever device `stream` belongs to. Without a memory pool, it is freed with `cuMemFree`,
-which waits for all work on its device to finish, as `cudaFree` does. While `stream` is
-being captured into a graph, the memory isn't freed (see `library_alloc`); free it after the
-capture. Returns whether the memory was freed; freeing `CU_NULL` does nothing and returns
-`true`.
+whichever device `stream` belongs to. As with `cuMemFreeAsync`, the free has to follow the
+allocation and every use of the memory: when those were on other streams than `stream`,
+make `stream` wait for them first, e.g. with an event.
+
+Without a memory pool, this waits for the work queued on `stream`, and frees the memory with
+`cuMemFree`, which also waits for all work in CUDA.jl's context of its device, as `cudaFree`
+does. While `stream` is being captured into a graph, the memory isn't freed (see
+`library_alloc`); free it after the capture. Returns whether the memory was freed; freeing
+`CU_NULL` does nothing and returns `true`.
 
 Like `library_alloc`, this can be called from inside another library's call.
 """
@@ -222,9 +226,13 @@ function _library_free(ptr::CuPtr{Cvoid}, sz::Int, stream::CUstream)
   res = if d.pool != C_NULL
     @gcsafe_ccall libcuda.cuMemFreeAsync(ptr::CUdeviceptr, stream::CUstream)::CUresult
   else
-    # CUDA.jl frees such memory in stream order, on another stream (see `_pool_free`), which
-    # needs a lock
-    @gcsafe_ccall libcuda.cuMemFree_v2(ptr::CUdeviceptr)::CUresult
+    # `cuMemFree` waits for the work in the memory's context, but not for that of a `stream`
+    # of another context or device, whose kernels may still use the memory, so wait for
+    # `stream` first. (CUDA.jl frees such memory in stream order on another stream, see
+    # `_pool_free`, which needs a lock)
+    synced = @gcsafe_ccall libcuda.cuStreamSynchronize(stream::CUstream)::CUresult
+    synced == SUCCESS ? @gcsafe_ccall(libcuda.cuMemFree_v2(ptr::CUdeviceptr)::CUresult) :
+                        synced
   end
   res == SUCCESS || return false
 

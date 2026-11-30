@@ -212,6 +212,12 @@ function current_context_handle()
     return ctx[]
 end
 live_bytes(dev) = CUDACore.memory_stats(dev).live
+function spin_kernel(cycles)
+    t0 = clock(UInt64)
+    while clock(UInt64) - t0 < cycles
+    end
+    return
+end
 # release memory that earlier tests left to finalizers, so that releasing it later, e.g. in
 # the background, doesn't change the live bytes measured around a call
 settle() = (GC.gc(true); CUDACore.drain_retired(); nothing)
@@ -392,6 +398,29 @@ settle() = (GC.gc(true); CUDACore.drain_retired(); nothing)
         end
     end
 
+    !pooled &&
+    attribute(dev, CUDA.DEVICE_ATTRIBUTE_COMPUTE_MODE) != CUDA.COMPUTEMODE_EXCLUSIVE_PROCESS &&
+    @testset "free waits for its stream" begin
+        # `cuMemFree` waits for the work of the memory's context, but not for a stream of
+        # another context (or device), whose kernels may still use the memory
+        mem = CUDA.library_alloc(MiB, s.handle)
+        synchronize(s)
+        idle = CuContext(dev) do other
+            context!(other) do
+                busy = CuStream()
+                @cuda stream=busy spin_kernel(UInt64(10))     # compile and load first
+                synchronize(busy)
+                cycles = 200 * attribute(dev, CUDA.DEVICE_ATTRIBUTE_CLOCK_RATE)  # ~200 ms
+                @cuda stream=busy spin_kernel(UInt64(cycles))
+                freed = CUDA.library_free(mem, MiB, busy.handle)
+                done = CUDACore.isdone(busy)
+                synchronize(busy)
+                freed && done
+            end
+        end
+        @test idle
+    end
+
     @testset "reserve!" begin
         stats = CUDACore.MemoryStats()
         @test CUDACore.reserve!(stats, 48, 64) && stats.live == 48
@@ -514,7 +543,10 @@ settle() = (GC.gc(true); CUDACore.drain_retired(); nothing)
         @test CUDACore.device(ptr1) == CUDACore.device(ptr2) == dev1
         status3 == 0 && @test CUDACore.device(ptr3) == dev1
 
-        # the memory decides the device when freeing, also with another device's stream
+        # the memory decides the device when freeing, also with another device's stream.
+        # (as with `cuMemFreeAsync`, the free has to follow the allocation, which was made on
+        #  dev1's default stream, which dev0's streams don't wait for)
+        synchronize(ctx1)
         before0, before1 = live_bytes(dev0), live_bytes(dev1)
         @test handler_free(h, ptr2, MiB, s.handle) == 0
         @test live_bytes(dev0) == before0 && live_bytes(dev1) == before1 - MiB

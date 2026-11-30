@@ -381,7 +381,8 @@ Memory that `library_free` doesn't free during a capture stays allocated, and ca
 after it.
 
 Without a memory pool (`JULIA_CUDA_MEMORY_POOL=none`), `library_alloc` uses `cuMemAlloc`,
-which needs CUDA.jl's context of the device to be current, and `library_free` uses
-`cuMemFree`, which waits for all work on the device to finish. With drivers older than CUDA
+which needs CUDA.jl's context of the device to be current, and `library_free` waits for the
+work on the stream it is passed, then frees the memory with `cuMemFree`, which also waits
+for all work in CUDA.jl's context of the device. With drivers older than CUDA
 12.8, which can't report a stream's device, the stream passed to `library_alloc` has to
 belong to CUDA.jl's context of the device.
