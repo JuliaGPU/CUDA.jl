@@ -340,3 +340,41 @@ end
 
 By default, the destructor is only called when memory is reclaimed. If it is known not to
 wait for the GPU, pass `blocking=false` to have it called as soon as possible instead.
+
+### Memory for CUDA libraries
+
+Some CUDA libraries, like cuDSS, cuStateVec and cuTensorNet, take the device memory they
+need from the application, through a *device memory handler*: a pair of C functions they
+call from inside their own API calls. With the handler that [`CUDA.library_allocator`](@ref)
+returns, they use CUDA.jl's allocator, and their memory counts towards the memory limits and
+statistics like the memory of arrays. With the memory pool (the default), their memory also
+comes from CUDA.jl's pool, can reuse memory cached there, and is freed without waiting for
+the GPU:
+
+```julia
+h = CUDA.library_allocator(devs)   # before the library uses the devices `devs`
+handler = cudssDeviceMemHandler_t(h.ctx, h.device_alloc, h.device_free, name)
+cudssSetDeviceMemHandler(handle, Ref(handler))
+```
+
+Libraries whose callbacks take other arguments can call [`CUDA.library_alloc`](@ref) and
+[`CUDA.library_free`](@ref) from their own C functions instead, after preparing the devices
+with `library_allocator`. On recent versions of Julia, a `@cfunction` sets up its entry
+point, compiling its function if needed, when it is first called, so call such a callback
+once before installing it, e.g. to allocate zero bytes.
+
+These callbacks run inside another library's call, possibly on one of its threads, with the
+context of the device that needs memory current, which may not be the calling task's.
+`library_alloc` therefore takes the device from the stream it is passed, and `library_free`
+from the memory. Neither makes another context current, runs finalizers, collects garbage,
+allocates CPU memory, yields to other tasks or throws, and only `library_free` without a
+pool waits for the GPU. An allocation that fails returns `nothing`, after which the library
+typically fails its call; calling `CUDA.reclaim()` before calling it again may help.
+CUDA.jl's wrappers of driver functions, also the `unchecked_` ones, make the calling task's
+context current, so they can't be used in such callbacks.
+
+Without a memory pool (`JULIA_CUDA_MEMORY_POOL=none`), `library_alloc` uses `cuMemAlloc`,
+which needs CUDA.jl's context of the device to be current, and `library_free` uses
+`cuMemFree`, which waits for all work on the device to finish. With drivers older than CUDA
+12.8, which can't report a stream's device, the stream passed to `library_alloc` has to
+belong to CUDA.jl's context of the device.

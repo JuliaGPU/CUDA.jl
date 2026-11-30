@@ -63,6 +63,11 @@ precompile(Tuple{typeof(compiler_config), CuDevice})
 precompile(Tuple{typeof(Core.kwcall), @NamedTuple{kernel::Bool}, typeof(compiler_config),
                  CuDevice})
 
+# called from inside CUDA libraries' calls, where compiling them would allocate and lock
+precompile(Tuple{typeof(library_alloc_callback), Ptr{Cvoid}, Ptr{CuPtr{Cvoid}}, Csize_t,
+                 CUstream})
+precompile(Tuple{typeof(library_free_callback), Ptr{Cvoid}, CuPtr{Cvoid}, Csize_t, CUstream})
+
 # scalar reference (used by cuBLAS for alpha/beta parameters)
 precompile(Tuple{Type{CuRefValue{Float32}}, Float32})
 precompile(Tuple{typeof(pool_free), Managed{DeviceMemory}})

@@ -164,6 +164,12 @@ CUDA 13 driver. Requires CUDA_Runtime_jll 0.26 and CUDNN_jll 9.28.
 - `CUDA.Profile.write_trace(path, results)` writes the activity captured by
   `CUDA.@profile` as a Chrome trace, to view it on a timeline with
   [Perfetto](https://ui.perfetto.dev).
+- `CUDA.library_allocator` returns a device memory handler with which libraries like cuDSS,
+  cuStateVec and cuTensorNet allocate the device memory they need from CUDA.jl's memory
+  pool, counted towards its memory limits and statistics. Other libraries can call
+  `CUDA.library_alloc` and `CUDA.library_free` from their own callbacks. Both work from
+  inside the libraries' calls, also when those allocate on other devices than the calling
+  task's ([#3653](https://github.com/JuliaGPU/CUDA.jl/issues/3653)).
 
 *Bug fixes*:
 

@@ -77,14 +77,17 @@ end
 end
 
 @testset "callback safety" begin
-    # log callbacks must never throw
+    # callbacks must never throw, but report the error and return a fallback value
     CUDACore.init_logging()
-    @test_logs (:error, r"Error in log callback.*boom"s) begin
-        CUDACore.guarded_callback() do
+    boom, bang = r"Error in callback.*boom"s, r"Error in callback.*bang"s
+    @test_logs (:error, boom) (:error, bang) begin
+        @test CUDACore.guarded_callback() do
             error("boom")
-        end
+        end === nothing
+        @test CUDACore.guarded_callback(() -> error("bang"), 42) == 42
         CUDACore.flush_logs()
     end
+    @test CUDACore.guarded_callback(() -> 1) == 1
 
     # at exit, finalizers run newest first, so objects created before logging was set up
     # are finalized after the queue's condition. their callbacks must not crash.

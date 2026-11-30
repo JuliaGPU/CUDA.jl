@@ -103,27 +103,38 @@ function emit_log(msg::LibraryLogMessage)
     return
 end
 
-# run the body of a log callback, guarding against things that are invalid in a callback:
-# - throwing, which would unwind through the driver's or library's frames;
-# - running finalizers, which could call back into the library that invoked the callback,
-#   while it is still holding internal locks.
-function guarded_callback(f)
+# call `f` with finalizers held off. releasing a lock, also one of Julia's runtime, runs
+# pending finalizers, which in a callback could call back into the library that invoked it,
+# while it is still holding internal locks.
+function without_finalizers(f)
     # don't use `GC.enable_finalizers(true)` to re-enable, as that immediately runs any
     # pending finalizers; they will be run at the next safe opportunity instead.
     ccall(:jl_gc_disable_finalizers_internal, Cvoid, ())
     try
         f()
-    catch err
-        # report through the queue, since regular error reporting involves I/O
-        try
-            enqueue_log(CUDACore, Error,
-                        "Error in log callback: " * sprint(showerror, err, catch_backtrace()))
-        catch
-        end
     finally
         ccall(:jl_gc_enable_finalizers_internal, Cvoid, ())
     end
-    return
+end
+
+# run the body of a callback from the driver or a library, returning its result, or
+# `fallback` if it throws. this guards against things that are invalid in a callback:
+# - throwing, which would unwind through the driver's or library's frames;
+# - running finalizers (see `without_finalizers`).
+function guarded_callback(f, fallback=nothing)
+    without_finalizers() do
+        try
+            f()
+        catch err
+            # report through the queue, since regular error reporting involves I/O
+            try
+                msg = "Error in callback: " * sprint(showerror, err, catch_backtrace())
+                enqueue_log(CUDACore, Error, msg)
+            catch
+            end
+            fallback
+        end
+    end
 end
 
 

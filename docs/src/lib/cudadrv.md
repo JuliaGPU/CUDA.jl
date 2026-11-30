@@ -323,3 +323,11 @@ unsafe_wrap(::Type{CuGraph}, ::CUgraph)
 ```@docs
 resource_finalizer
 ```
+
+## Memory for CUDA libraries
+
+```@docs
+library_allocator
+library_alloc
+library_free
+```
