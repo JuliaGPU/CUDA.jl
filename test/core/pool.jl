@@ -380,6 +380,8 @@ settle() = (GC.gc(true); CUDACore.drain_retired(); nothing)
         handle = Ref{CUDACore.CUgraph}()
         ended = CUDACore.unchecked_cuStreamEndCapture(blocking, handle)
         ended == CUDACore.SUCCESS && CUDACore.cuGraphDestroy(handle[])
+        # don't attribute the refused query to a later error
+        CUDACore.discard_driver_log()
         @test legacy_ptr === nothing
         @test capture_state == CUDA.STREAM_CAPTURE_STATUS_ACTIVE
         @test ended == CUDACore.SUCCESS
