@@ -256,6 +256,9 @@ settle() = (GC.gc(true); CUDACore.drain_retired(); nothing)
         @test live_bytes(dev) == before - MiB
 
         @test (CUDA.@allocated library_roundtrip(MiB, s.handle)) == MiB
+        timed = CUDA.@timed library_roundtrip(MiB, s.handle)
+        @test timed.gpu_memstats.alloc_count == timed.gpu_memstats.free_count == 1
+        @test timed.gpu_memtime > 0
     end
 
     @testset "C functions" begin

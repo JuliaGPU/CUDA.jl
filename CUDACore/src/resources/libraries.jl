@@ -114,8 +114,9 @@ the device: its primary context, which libraries that use the CUDA runtime use t
 With CUDA.jl's memory pool (the default), the memory comes from the pool of that device, in
 stream order. Without a pool (`JULIA_CUDA_MEMORY_POOL=none`), it is allocated with
 `cuMemAlloc`, which requires CUDA.jl's context of the device to be current, as it is inside
-libraries that use the CUDA runtime. Either way, the bytes count towards CUDA.jl's memory
-statistics, and `JULIA_CUDA_HARD_MEMORY_LIMIT` applies as it does to arrays.
+libraries that use the CUDA runtime. Either way, the bytes, and the time spent allocating
+them, count towards CUDA.jl's memory statistics, and `JULIA_CUDA_HARD_MEMORY_LIMIT` applies
+as it does to arrays.
 
 While `stream` is being captured into a graph, the allocation fails: the memory would become
 part of the graph, outside of CUDA.jl's pool, limit and statistics, and without a pool the
@@ -153,22 +154,24 @@ function _library_alloc(sz::Int, stream::CUstream)
   limited && !reserve!(d.stats, sz, d.limit) && return nothing
 
   ptr = Ref{CUdeviceptr}()
-  res = if d.pool == C_NULL
-    # this allocates in the current context, which can't be changed here, so it has to be
-    # CUDA.jl's context of the device
-    ctx = Ref{CUcontext}()
-    if unchecked_cuCtxGetCurrent(ctx) == SUCCESS && ctx[] == d.ctx
-      @gcsafe_ccall libcuda.cuMemAlloc_v2(ptr::Ptr{CUdeviceptr}, sz::Csize_t)::CUresult
+  time = Base.@elapsed begin
+    res = if d.pool == C_NULL
+      # this allocates in the current context, which can't be changed here, so it has to be
+      # CUDA.jl's context of the device
+      ctx = Ref{CUcontext}()
+      if unchecked_cuCtxGetCurrent(ctx) == SUCCESS && ctx[] == d.ctx
+        @gcsafe_ccall libcuda.cuMemAlloc_v2(ptr::Ptr{CUdeviceptr}, sz::Csize_t)::CUresult
+      else
+        ERROR_INVALID_CONTEXT
+      end
+    elseif limited && !pool_fits(d.pool, sz, d.limit)
+      ERROR_OUT_OF_MEMORY
     else
-      ERROR_INVALID_CONTEXT
+      d.mark[] = true
+      @gcsafe_ccall libcuda.cuMemAllocFromPoolAsync(ptr::Ptr{CUdeviceptr}, sz::Csize_t,
+                                                    d.pool::CUmemoryPool,
+                                                    stream::CUstream)::CUresult
     end
-  elseif limited && !pool_fits(d.pool, sz, d.limit)
-    ERROR_OUT_OF_MEMORY
-  else
-    d.mark[] = true
-    @gcsafe_ccall libcuda.cuMemAllocFromPoolAsync(ptr::Ptr{CUdeviceptr}, sz::Csize_t,
-                                                  d.pool::CUmemoryPool,
-                                                  stream::CUstream)::CUresult
   end
   if res != SUCCESS
     limited && account!(d.stats, -sz)
@@ -178,6 +181,7 @@ function _library_alloc(sz::Int, stream::CUstream)
 
   Base.@atomic alloc_stats.alloc_count += 1
   Base.@atomic alloc_stats.alloc_bytes += sz
+  Base.@atomic alloc_stats.total_time += time
   return ptr[]
 end
 
@@ -223,22 +227,25 @@ function _library_free(ptr::CuPtr{Cvoid}, sz::Int, stream::CUstream)
 
   d = library_device(ptr)
   d === nothing && return false
-  res = if d.pool != C_NULL
-    @gcsafe_ccall libcuda.cuMemFreeAsync(ptr::CUdeviceptr, stream::CUstream)::CUresult
-  else
-    # `cuMemFree` waits for the work in the memory's context, but not for that of a `stream`
-    # of another context or device, whose kernels may still use the memory, so wait for
-    # `stream` first. (CUDA.jl frees such memory in stream order on another stream, see
-    # `_pool_free`, which needs a lock)
-    synced = @gcsafe_ccall libcuda.cuStreamSynchronize(stream::CUstream)::CUresult
-    synced == SUCCESS ? @gcsafe_ccall(libcuda.cuMemFree_v2(ptr::CUdeviceptr)::CUresult) :
-                        synced
+  time = Base.@elapsed begin
+    res = if d.pool != C_NULL
+      @gcsafe_ccall libcuda.cuMemFreeAsync(ptr::CUdeviceptr, stream::CUstream)::CUresult
+    else
+      # `cuMemFree` waits for the work in the memory's context, but not for that of a
+      # `stream` of another context or device, whose kernels may still use the memory, so
+      # wait for `stream` first. (CUDA.jl frees such memory in stream order on another
+      # stream, see `_pool_free`, which needs a lock)
+      synced = @gcsafe_ccall libcuda.cuStreamSynchronize(stream::CUstream)::CUresult
+      synced == SUCCESS ? @gcsafe_ccall(libcuda.cuMemFree_v2(ptr::CUdeviceptr)::CUresult) :
+                          synced
+    end
   end
   res == SUCCESS || return false
 
   account!(d.stats, -sz)
   Base.@atomic alloc_stats.free_count += 1
   Base.@atomic alloc_stats.free_bytes += sz
+  Base.@atomic alloc_stats.total_time += time
   return true
 end
 
