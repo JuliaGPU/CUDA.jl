@@ -13,7 +13,9 @@
 # call the driver directly, and only use what `library_allocator` looked up beforehand
 # (memoized lookups can take a lock, and creating a pool may start a task). they hold off
 # finalizers, take no lock that could switch tasks, don't allocate on the host, which could
-# start a collection, and report failure by returning `nothing` or `false`.
+# start a collection, and report failure by returning `nothing` or `false`. memory allocated
+# in stream order while capturing would belong to the graph, so they fail on streams that
+# are being captured.
 
 @public library_alloc, library_free, library_allocator
 
@@ -89,6 +91,16 @@ function library_device(ptr::CuPtr{Cvoid})
   return res == SUCCESS ? library_device(ordinal[]) : nothing
 end
 
+# whether `stream` is being captured into a graph, or may be: the driver can't tell for the
+# legacy stream while a blocking stream of its context is captured. (unlike `is_capturing`,
+# this doesn't make a context current)
+function stream_capturing(stream::CUstream)
+  status = Ref{CUstreamCaptureStatus}()
+  res = @gcsafe_ccall libcuda.cuStreamIsCapturing(
+          stream::CUstream, status::Ptr{CUstreamCaptureStatus})::CUresult
+  return res != SUCCESS || status[] != STREAM_CAPTURE_STATUS_NONE
+end
+
 """
     library_alloc(bytes::Integer, stream::CUstream) -> Union{CuPtr{Cvoid},Nothing}
 
@@ -105,12 +117,17 @@ stream order. Without a pool (`JULIA_CUDA_MEMORY_POOL=none`), it is allocated wi
 libraries that use the CUDA runtime. Either way, the bytes count towards CUDA.jl's memory
 statistics, and `JULIA_CUDA_HARD_MEMORY_LIMIT` applies as it does to arrays.
 
-Returns `nothing` if the memory can't be allocated, and `CU_NULL` for zero bytes. As this is
-meant to be called from inside another library's call, it doesn't make a context current or
-use the task's state, doesn't free memory or collect garbage to retry, doesn't run
-finalizers, doesn't wait for the GPU or yield to other tasks, doesn't allocate CPU memory,
-and doesn't throw. When a library call fails because it couldn't allocate memory, calling
-`CUDA.reclaim()` before retrying it may help.
+While `stream` is being captured into a graph, the allocation fails: the memory would become
+part of the graph, outside of CUDA.jl's pool, limit and statistics, and without a pool the
+graph wouldn't keep it alive. A library call that allocates memory this way therefore can't
+be captured.
+
+Returns `nothing` if the memory can't be allocated or `stream` is being captured, and
+`CU_NULL` for zero bytes. As this is meant to be called from inside another library's call,
+it doesn't make a context current or use the task's state, doesn't free memory or collect
+garbage to retry, doesn't run finalizers, doesn't wait for the GPU or yield to other tasks,
+doesn't allocate CPU memory, and doesn't throw. When a library call fails because it
+couldn't allocate memory, calling `CUDA.reclaim()` before retrying it may help.
 """
 function library_alloc(bytes::Integer, stream::CUstream)
   bytes == 0 && return CU_NULL
@@ -120,6 +137,13 @@ function library_alloc(bytes::Integer, stream::CUstream)
 end
 
 function _library_alloc(sz::Int, stream::CUstream)
+  # memory allocated in stream order while capturing would become part of the graph, outside
+  # of the pool, the limit and the statistics, and without a pool the graph wouldn't keep it
+  # alive (arrays avoid both by allocating outside the graph, see `capture_alloc`). check
+  # before looking up the device: for the legacy stream, that would invalidate the capture
+  # of a blocking stream
+  stream_capturing(stream) && return nothing
+
   d = library_device(stream)
   d === nothing && return nothing
 
@@ -174,8 +198,10 @@ end
 Free the `bytes` of device memory at `ptr` that [`library_alloc`](@ref) allocated, in stream
 order on `stream`. The memory is freed on, and counted for, the device it was allocated on,
 whichever device `stream` belongs to. Without a memory pool, it is freed with `cuMemFree`,
-which waits for all work on its device to finish, as `cudaFree` does. Returns whether the
-memory was freed; freeing `CU_NULL` does nothing and returns `true`.
+which waits for all work on its device to finish, as `cudaFree` does. While `stream` is
+being captured into a graph, the memory isn't freed (see `library_alloc`); free it after the
+capture. Returns whether the memory was freed; freeing `CU_NULL` does nothing and returns
+`true`.
 
 Like `library_alloc`, this can be called from inside another library's call.
 """
@@ -186,6 +212,11 @@ function library_free(ptr::CuPtr{Cvoid}, bytes::Integer, stream::CUstream)
 end
 
 function _library_free(ptr::CuPtr{Cvoid}, sz::Int, stream::CUstream)
+  # while capturing, a free would have to become part of the graph, which the driver only
+  # allows for memory the graph allocated, and without a pool `cuMemFree` would free the
+  # memory right away, while the graph may still use it
+  stream_capturing(stream) && return false
+
   d = library_device(ptr)
   d === nothing && return false
   res = if d.pool != C_NULL

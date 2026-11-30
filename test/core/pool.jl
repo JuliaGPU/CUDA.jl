@@ -339,6 +339,42 @@ settle() = (GC.gc(true); CUDACore.drain_retired(); nothing)
         @test results == (0, 0, nothing)
     end
 
+    @testset "graph capture" begin
+        # memory allocated or freed in stream order while capturing would belong to the graph
+        settle()
+        live_before = live_bytes(dev)
+        captured_ptr = Ref{Any}(:unset)
+        graph = capture() do
+            captured_ptr[] = CUDA.library_alloc(MiB, stream().handle)
+        end
+        @test captured_ptr[] === nothing
+        @test isempty(CUDA.nodes(graph))
+        @test live_bytes(dev) == live_before
+
+        mem = CUDA.library_alloc(MiB, s.handle)
+        freed = Ref{Any}(:unset)
+        graph = capture() do
+            freed[] = CUDA.library_free(mem, MiB, stream().handle)
+        end
+        @test freed[] === false
+        @test isempty(CUDA.nodes(graph))
+        @test CUDA.library_free(mem, MiB, s.handle)
+
+        # the legacy stream counts as captured while a blocking stream of its context is;
+        # that capture stays valid
+        blocking = CuStream()
+        CUDACore.cuStreamBeginCapture_v2(blocking, CUDA.STREAM_CAPTURE_MODE_RELAXED)
+        legacy_ptr = CUDA.library_alloc(MiB, CUDACore.CU_STREAM_LEGACY)
+        capture_state = capture_status(blocking).status
+        handle = Ref{CUDACore.CUgraph}()
+        ended = CUDACore.unchecked_cuStreamEndCapture(blocking, handle)
+        ended == CUDACore.SUCCESS && CUDACore.cuGraphDestroy(handle[])
+        @test legacy_ptr === nothing
+        @test capture_state == CUDA.STREAM_CAPTURE_STATUS_ACTIVE
+        @test ended == CUDACore.SUCCESS
+        @test live_bytes(dev) == live_before
+    end
+
     @testset "no host allocations" begin
         stream = s.handle
         out = Ref{CuPtr{Cvoid}}(CU_NULL)

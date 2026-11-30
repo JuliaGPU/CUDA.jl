@@ -373,6 +373,13 @@ typically fails its call; calling `CUDA.reclaim()` before calling it again may h
 CUDA.jl's wrappers of driver functions, also the `unchecked_` ones, make the calling task's
 context current, so they can't be used in such callbacks.
 
+While the stream they are passed is being captured into a graph, `library_alloc` and
+`library_free` fail, so library calls that allocate memory through the handler can't be
+captured. Memory allocated in stream order would become part of the graph, outside of
+CUDA.jl's pool, limit and statistics, and without a pool the graph wouldn't keep it alive.
+Memory that `library_free` doesn't free during a capture stays allocated, and can be freed
+after it.
+
 Without a memory pool (`JULIA_CUDA_MEMORY_POOL=none`), `library_alloc` uses `cuMemAlloc`,
 which needs CUDA.jl's context of the device to be current, and `library_free` uses
 `cuMemFree`, which waits for all work on the device to finish. With drivers older than CUDA
