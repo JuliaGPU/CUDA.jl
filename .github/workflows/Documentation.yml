@@ -84,7 +84,7 @@ jobs:
             # the commit must be on the default branch according to GitHub
             status=$(gh api "repos/$REPO/compare/$sha...$DEFAULT_BRANCH" --jq .status)
             if [ "$status" = identical ] || [ "$status" = ahead ]; then
-              kind=dev
+              kind=dev SUBFOLDER=dev
             fi
           elif [[ "$branch" =~ ^v[0-9][0-9A-Za-z.+-]*$ ]]; then
             # a release tag, which must point at this commit according to GitHub
@@ -144,7 +144,8 @@ jobs:
                 else
                     ENV["DEPLOY_SUBFOLDER"]
                 end
-                subfolder === nothing && return Documenter.DeployDecision(; all_ok = false)
+                # an empty subfolder would replace the whole site
+                isempty(something(subfolder, "")) && error("no subfolder to deploy to")
                 return Documenter.DeployDecision(; all_ok = true, branch, repo, subfolder,
                                                  is_preview = startswith(subfolder, "previews/"))
             end
