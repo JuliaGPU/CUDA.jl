@@ -51,8 +51,8 @@ function account!(stats::MemoryStats, bytes::Integer)
 end
 
 # account for `bytes` more live bytes if that keeps them within `limit`. reserving before
-# allocating, rather than checking first, keeps concurrent allocations from exceeding the
-# limit together (see `library_alloc`)
+# allocating, rather than checking first, keeps concurrent allocations that reserve from
+# exceeding the limit together (see `library_alloc`; arrays still check first)
 function reserve!(stats::MemoryStats, bytes::Int, limit::Int)
   live = Base.@atomic stats.live
   while bytes <= limit - live

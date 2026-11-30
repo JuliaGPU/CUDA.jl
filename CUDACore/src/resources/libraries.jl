@@ -28,9 +28,11 @@ struct LibraryDevice
   limit::Int                                # the hard limit to apply here, or 0 for none
 end
 
-function LibraryDevice(dev::CuDevice, hard::Int)
-  # in the device's context, as if a task on that device allocated memory first
+function LibraryDevice(dev::CuDevice)
+  # in the device's context, as if a task on that device allocated memory first (which also
+  # resolves a limit given as a percentage, if this reads it first)
   device!(dev) do
+    hard = Int(memory_limits().hard)
     if stream_ordered(dev)
       # creating CUDA.jl's pool also makes it the device's current pool. from CUDA 12.2,
       # the pool enforces the hard limit itself (see `pool_create`); before, the memory it
@@ -148,8 +150,9 @@ function _library_alloc(sz::Int, stream::CUstream)
   d = library_device(stream)
   d === nothing && return nothing
 
-  # reserve the bytes before allocating, so that concurrent allocations can't exceed the
-  # limit together
+  # reserve the bytes before allocating, so that concurrent calls can't exceed the limit
+  # together. (arrays check the limit, allocate, and count the bytes after, so an array
+  # allocation that overlaps this one still can, as two array allocations can)
   limited = d.limit > 0
   limited && !reserve!(d.stats, sz, d.limit) && return nothing
 
@@ -186,8 +189,9 @@ function _library_alloc(sz::Int, stream::CUstream)
 end
 
 # whether a pool without a maximum size can take `bytes` more without exceeding `limit`.
-# like `memory_limit_exceeded`, this counts the memory the pool has reserved, also the
-# memory it caches
+# like `memory_limit_exceeded`, this checks the memory the pool has reserved, also the
+# memory it caches, before allocating. the pool grows in chunks, so its reservation can end
+# up to a chunk over the limit, as with arrays
 function pool_fits(pool::CUmemoryPool, bytes::Int, limit::Int)
   reserved = Ref{UInt64}()
   res = @gcsafe_ccall libcuda.cuMemPoolGetAttribute(
@@ -299,7 +303,6 @@ Devices stay prepared, and the functions valid, for the rest of the session.
 """
 function library_allocator(devs=(device(),))
   init_logging()    # errors in callbacks are reported through the log queue
-  hard = Int(memory_limits().hard)
   @lock library_devices_lock begin
     old = Base.@atomic library_devices.devices
     devices = Union{Nothing,LibraryDevice}[i <= length(old) ? old[i] : nothing
@@ -307,7 +310,7 @@ function library_allocator(devs=(device(),))
     for dev in devs
       i = deviceid(dev) + 1
       devices[i] === nothing || continue
-      devices[i] = LibraryDevice(dev, hard)
+      devices[i] = LibraryDevice(dev)
     end
     Base.@atomic library_devices.devices = devices
   end
