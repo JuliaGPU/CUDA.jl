@@ -193,16 +193,18 @@ end
 handler_free(h, ptr, bytes, stream) =
     ccall(h.device_free, Cint, (Ptr{Cvoid}, CuPtr{Cvoid}, Csize_t, CUDACore.CUstream),
           h.ctx, ptr, bytes, stream)
+# allocate and free memory, throwing if either fails
 function handler_roundtrip(h, ptr, bytes, stream)
     ccall(h.device_alloc, Cint, (Ptr{Cvoid}, Ptr{CuPtr{Cvoid}}, Csize_t, CUDACore.CUstream),
-          h.ctx, ptr, bytes, stream) == 0 || return
+          h.ctx, ptr, bytes, stream) == 0 || error("device_alloc failed")
     ccall(h.device_free, Cint, (Ptr{Cvoid}, CuPtr{Cvoid}, Csize_t, CUDACore.CUstream),
-          h.ctx, ptr[], bytes, stream)
+          h.ctx, ptr[], bytes, stream) == 0 || error("device_free failed")
     return
 end
 function library_roundtrip(bytes, stream)
     ptr = CUDA.library_alloc(bytes, stream)
-    ptr === nothing || CUDA.library_free(ptr, bytes, stream)
+    ptr === nothing && error("library_alloc failed")
+    CUDA.library_free(ptr, bytes, stream) || error("library_free failed")
     return
 end
 
@@ -334,7 +336,7 @@ settle() = (GC.gc(true); CUDACore.drain_retired(); nothing)
             # `cuMemAlloc` allocates in the current context
             @test status != 0
         end
-        # (CUDA.jl's next driver call makes the task's context current again)
+        CUDACore.unchecked_cuCtxSetCurrent(context())
     end
 
     @testset "no task state" begin
