@@ -56,6 +56,11 @@ end
     @cuda clustersize=1 dummy()
     @cuda clustersize=(1,1) dummy()
     @cuda clustersize=(1,1,1) dummy()
+
+    config = (; threads=1, blocks=1)
+    @cuda config... dummy()
+    @cuda blocks=1 (; threads=(1,1), maxthreads=1)... dummy()
+    @test_throws "exceeds kernel limit" @cuda (; threads=2, maxthreads=1)... dummy()
 end
 
 
@@ -392,6 +397,9 @@ end
     end
     lowered = only(code_lowered(reassigned_launch_kwarg, Tuple{}))
     @test !occursin("Core.Box", sprint(show, lowered))
+
+    splatted(config) = @cuda config... dummy()
+    @inferred splatted((; threads=1, maxthreads=1))
 end
 
 
@@ -490,6 +498,52 @@ end
     # so wrap in @macroexpand to defer)
     @test_throws "does not support backend-specific" begin
         @macroexpand @cuda dynamic=true opt_level=2 dummy()
+    end
+
+    # splatted kwargs are split into compiler and launch kwargs at run time
+    hints = (; opt_level=2, threads=16)
+    @cuda backend=BackendStub hints... dummy()
+    @test BackendStub.last_kwargs[] == (opt_level=2,)
+    @test BackendStub.last_launch_kwargs[] == (threads=16,)
+    @cuda backend=BackendStub threads=8 hints... opt_level=3 dummy()
+    @test BackendStub.last_kwargs[] == (opt_level=3,)
+    @test BackendStub.last_launch_kwargs[] == (threads=16,)
+    @cuda backend=BackendStub pairs((; num_ctas=1))... dummy()
+    @test BackendStub.last_kwargs[] == (num_ctas=1,)
+    @test BackendStub.last_launch_kwargs[] == (;)
+
+    # ... evaluated once, in order
+    order = Symbol[]
+    @cuda(backend=BackendStub, opt_level=(push!(order, :opt_level); 1),
+          threads=(push!(order, :threads); 1), (push!(order, :hints); hints)...,
+          blocks=(push!(order, :blocks); 1), dummy())
+    @test order == [:opt_level, :threads, :hints, :blocks]
+    @test BackendStub.last_kwargs[] == (opt_level=2,)
+    @test BackendStub.last_launch_kwargs[] == (threads=16, blocks=1)
+    empty!(order)
+    @cuda(backend=BackendStub, opt_level=(push!(order, :opt_level); 1),
+          threads=(push!(order, :threads); 1), dummy())
+    @test order == [:opt_level, :threads]
+
+    k = @cuda launch=false backend=BackendStub (; opt_level=1)... dummy()
+    @test k isa BackendStub.Kernel
+    @test BackendStub.last_kwargs[] == (opt_level=1,)
+    @test_throws "launch=false does not support launch-time" begin
+        @cuda launch=false backend=BackendStub hints... dummy()
+    end
+    @test_throws "launch=false does not support launch-time" begin
+        @cuda launch=false backend=BackendStub threads=1 dummy()
+    end
+    @test_throws "'launch' cannot be splatted" @cuda (; launch=false)... dummy()
+    @test_throws "'backend' cannot be splatted" @cuda (; backend=BackendStub)... dummy()
+    @test_throws "does not support splatted" begin
+        @macroexpand @cuda dynamic=true hints... dummy()
+    end
+
+    # the expansion doesn't depend on bindings in the caller's scope
+    let Val(x) = error("caller's Val")
+        @cuda backend=BackendStub dummy()
+        @cuda backend=BackendStub hints... dummy()
     end
 end
 
@@ -1088,6 +1142,8 @@ end
     end
     launch_sum(out, arrays) = (@cuda sum_kernel(out, arrays); nothing)
     call_sum(kernel, out, arrays) = (kernel(out, arrays); nothing)
+    launch_sum_config(config, out, arrays) = (@cuda config... sum_kernel(out, arrays); nothing)
+    config = (; threads=1, maxthreads=1)
 
     out = CuArray([0])
     base = CuArray(collect(1:64))
@@ -1101,9 +1157,11 @@ end
         @test Array(out)[] == sum(i -> Array(arrays[i])[1], 1:length(arrays))
         kernel = @cuda launch=false sum_kernel(out, arrays)
         call_sum(kernel, out, arrays)
+        launch_sum_config(config, out, arrays)
         if VERSION >= v"1.12"
             @test @allocated(launch_sum(out, arrays)) == 0
             @test @allocated(call_sum(kernel, out, arrays)) == 0
+            @test @allocated(launch_sum_config(config, out, arrays)) == 0
         end
     end
 

@@ -11,6 +11,7 @@ using GPUArrays: allowscalar, @allowscalar
 @public allowscalar, @allowscalar
 
 using GPUToolbox
+using GPUToolbox: parse_launch_macro, partition_kwargs
 @public i32
 
 using LLVM, LLVM.IR, LLVM.Build
