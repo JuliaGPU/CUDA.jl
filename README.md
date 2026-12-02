@@ -234,7 +234,8 @@ tags in the first line of the last commit's message:
 
 Steps are named `julia` (the released Julia versions), `nightly`, `cuda` (the CUDA toolkits),
 `downstream` (packages depending on CUDA.jl, such as Enzyme.jl), `special` (multi-GPU,
-memory types, compute sanitizer, GPU-less environment), `docs` and `benchmarks`. `tests`
-covers all but the last two.
+memory types, compute sanitizer), `docs` and `benchmarks`. `tests` covers all but the last
+two. The check that CUDA.jl loads without a GPU runs on GitHub Actions, for every pull
+request, and isn't affected by these tags.
 
 If you use these flags, make sure you don't exclude tests your changes could actually impact.

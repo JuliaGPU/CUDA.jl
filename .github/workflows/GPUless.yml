@@ -1,0 +1,51 @@
+name: GPU-less
+
+# CUDA.jl has to load on a system without a GPU or NVIDIA driver, report itself as
+# non-functional, and still let users select a CUDA runtime. GitHub's hosted runners are
+# such a system, so this runs here instead of occupying one of the Buildkite agents.
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: GPU-less environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.13"
+      - uses: julia-actions/cache@v3
+      - name: Instantiate
+        run: julia --project -e 'using Pkg; Pkg.instantiate()'
+      - name: Load without a GPU
+        run: |
+          julia --project -e '
+            using CUDA
+            @assert !CUDA.functional()
+            @assert !CUDACore.CUDA_Runtime.is_available()
+            @assert !CUDACore.CUDA_Compiler.is_available()
+            @assert !isdefined(CUDACore, :libcudart)
+            CUDA.set_runtime_version!(v"12.0")'
+      - name: Load with a selected runtime
+        run: |
+          julia --project -e '
+            using CUDA
+            @assert !CUDA.functional()
+            @assert CUDACore.CUDA_Runtime.is_available()
+            @assert CUDACore.CUDA_Compiler.is_available()
+            @assert isdefined(CUDACore, :libcudart)'
