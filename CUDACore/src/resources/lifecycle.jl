@@ -340,7 +340,17 @@ function start_retired_drainer()
   Threads.atomic_cas!(retired_drainer, false, true) && return
   # an active timer would keep precompilation from finishing
   ccall(:jl_generating_output, Cint, ()) == 0 || return
-  Timer(1; interval=1) do _
+  # (a task running a named function can be precompiled, unlike the task `Timer(callback)`
+  #  creates. like that task on Julia 1.12+, it's sticky if the task that starts it is.)
+  task = Task(drain_retired_periodically)
+  task.sticky = current_task().sticky
+  errormonitor(schedule(task))
+  return
+end
+function drain_retired_periodically()
+  timer = Timer(1; interval=1)
+  while true
+    Base.wait(timer)
     try
       record_free_events()
       drain_retired()
@@ -348,7 +358,6 @@ function start_retired_drainer()
       @error "Failed to release retired GPU resources" exception=(err, catch_backtrace())
     end
   end
-  return
 end
 
 # how many retired resources to release when allocating, to bound allocation latency

@@ -72,6 +72,13 @@ for obj in (CuStream, CuEvent, CuContext)
                                             CUresult}})
 end
 
+# releasing retired resources periodically, in a task of its own. that also releases the
+# memory freed outside of a pool, by synchronizing an event (see `record_free_events`).
+precompile(Tuple{typeof(drain_retired_periodically)})
+precompile(Tuple{typeof(run_release),
+                 ReleaseAction{typeof(synchronize_and_finalize), CuEvent}})
+precompile(Tuple{typeof(synchronize_and_finalize), CuEvent})
+
 # scalar reference (used by cuBLAS for alpha/beta parameters)
 precompile(Tuple{Type{CuRefValue{Float32}}, Float32})
 precompile(Tuple{typeof(pool_free), Managed{DeviceMemory}})
