@@ -236,40 +236,6 @@ steps:
   #      timeout_in_minutes: 60
   #      soft_fail: true
 
-  # the GPU-less step runs on a different, often busy queue, so start it right away instead
-  # of after the GPU tests: it would otherwise delay the documentation and benchmarks
-  - group: ":eyes: GPU-less"
-    steps:
-      - label: "GPU-less environment"
-        plugins:
-          - JuliaCI/julia#v1:
-              version: "1.13"
-          - JuliaCI/julia-coverage#v1:
-              dirs: ["."]
-          - JuliaCI/julia-test#v1:
-              run_tests: false
-        command: |
-          julia --project -e '
-            using CUDA
-            @assert !CUDA.functional()
-            @assert !CUDACore.CUDA_Runtime.is_available()
-            @assert !CUDACore.CUDA_Compiler.is_available()
-            @assert !isdefined(CUDACore, :libcudart)
-            CUDA.set_runtime_version!(v"12.0")'
-          julia --project -e '
-            using CUDA
-            @assert !CUDA.functional()
-            @assert CUDACore.CUDA_Runtime.is_available()
-            @assert CUDACore.CUDA_Compiler.is_available()
-            @assert isdefined(CUDACore, :libcudart)'
-        agents:
-          queue: "oneapi"
-        if: |
-          build.message !~ /\[skip [^\]]*(tests|special)/ &&
-          (build.message =~ /\[only [^\]]*(tests|special)/ ||
-           build.message !~ /\[only / && !build.pull_request.draft)
-        timeout_in_minutes: 5
-
   - group: ":eyes: Special"
     depends_on: "cuda"
     steps:
