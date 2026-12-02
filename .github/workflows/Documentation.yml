@@ -114,7 +114,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Deploying $JOB_URL ($kind ${SUBFOLDER:-$tag})" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: julia-actions/setup-julia@v2
+      - uses: julia-actions/setup-julia@v3
         if: steps.decide.outputs.kind != ''
         with:
           version: "1"
