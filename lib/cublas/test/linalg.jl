@@ -246,3 +246,44 @@ end
     @test testf((y, A, x) -> mul!(y, Symmetric(A), x, true, false), nan(n), A, x)
     @test testf((C, A, B) -> mul!(C, UpperTriangular(A), B), nan(n, n), A, B)
 end
+
+@testset "false is a strong zero in BLAS 1 and extensions, $T" for T in (Float32, ComplexF32)
+    n = 4
+    nan(d...) = fill(T(NaN), d...)
+    A, x = rand(T, n, n), rand(T, n)
+
+    @test testf((C, A) -> mul!(C, A', A, true, false), nan(n, n), A)
+    @test testf((C, A) -> transpose!(C, A), nan(n, n), A)
+    @test testf((C, x, A) -> mul!(C, Diagonal(x), A), nan(n, n), x, A)
+
+    @testset "$(isnothing(rows) ? "dense" : "rows $rows")" for rows in (nothing, 1:2:12)
+        v(x) = isnothing(rows) ? x : view(x, rows)
+        m = isnothing(rows) ? 6 : 12
+        x, y = rand(T, m), rand(T, m)
+        @test testf(x -> rmul!(v(x), false), nan(m))
+        @test testf((x, y) -> axpby!(T(2), v(x), false, v(y)), x, nan(m))
+        @test testf((x, y) -> axpby!(false, v(x), T(3), v(y)), nan(m), y)
+        @test testf((x, y) -> map(copy, rotate!(v(x), v(y), false, true)), nan(m), y; nans=true)
+    end
+end
+
+@testset "Diagonal" begin
+    @testset "norm(::Diagonal, $p)" for p in (2, 1, Inf, -Inf, 0, -1)
+        @test testf(d -> norm(Diagonal(d), p), rand(Float32, 4))
+    end
+    @test_throws SingularException inv(Diagonal(CuArray(Float32[1, 0, 2])))
+end
+
+@testset "dot of strided views, $T" for T in (Float16, Float32, ComplexF16, ComplexF32)
+    x, y = rand(T, 12), rand(T, 12)
+    @test testf((x, y) -> dot(view(x, 1:2:12), view(y, 1:2:12)), x, y)
+    @test testf((x, y) -> dot(view(x, 12:-2:1), view(y, 1:2:12)), x, y)
+    T <: Complex && @test testf((x, y) -> transpose(view(x, 1:2:12)) * view(y, 1:2:12), x, y)
+end
+
+# cuBLAS accumulates half-precision dot products in single precision, also when the operands
+# are the same array
+@testset "dot(x, x) of Float16" begin
+    x = CuArray(fill(Float16(1e-4), 100))
+    @test dot(x, x) ≈ Float16(1e-6)
+end

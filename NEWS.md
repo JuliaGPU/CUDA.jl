@@ -190,6 +190,13 @@ CUDA 13 driver. Requires CUDA_Runtime_jll 0.26 and CUDNN_jll 9.28.
 
 *Bug fixes*:
 
+- LinearAlgebra's products, triangular operations and BLAS 1 functions of `CuArray`s,
+  including `dot`, use the implementations in GPUArrays 12.4, which call cuBLAS where it
+  applies. This fixes `false` as a strong zero in `mul!`, `rmul!`, `axpby!` and `rotate!`,
+  and `dot` of pairs of adjoints, and `A' * A` uses `syrk` or `herk` (1.7x faster for a
+  2048×2048 `Float32` matrix on an RTX 5080). Views that cuBLAS
+  can't address, e.g. ones that skip rows, use GPUArrays' kernels instead of being copied
+  first, which makes large triangular products and solves with them slower.
 - `norm`, `normalize!` and `normalize` of `Float32`, `Float64`, `ComplexF32` and
   `ComplexF64` arrays no longer use cuBLAS' `nrm2`, which drops or inflates the
   contribution of subnormal elements, depending on the input and the CUDA version:

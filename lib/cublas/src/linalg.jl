@@ -2,57 +2,10 @@
 
 using LinearAlgebra: MulAddMul, AdjOrTrans, wrap, UpperOrLowerTriangular, rmul!, lmul!
 
-# BLAS walks a vector with a negative increment backwards from its end, while a reversed
-# view points at its first element, so vector operands need a positive stride.
-blas_layout(x::StridedCuVector) = stride(x, 1) > 0
-blas_layout(A::StridedCuMatrix) = column_major(A)
-
-# run a cuBLAS routine on contiguous copies of operands it can't address
-blas_input(X) = blas_layout(X) ? X : copy(X)
-blas_output(f, C) = blas_layout(C) ? f(C) : copyto!(C, f(similar(C)))
-
-#
-# BLAS 1
-#
-
-function LinearAlgebra.rmul!(x::CuArray{<:CublasFloat}, k::Bool)
-    # explicitly fill x with zero to comply with julias "false = strong zero"
-    !k && fill!(x, zero(eltype(x)))
-    return x
-end
-
-# cuBLAS can only scale arrays that it can address as a vector
-LinearAlgebra.rmul!(x::StridedCuArray{<:CublasFloat}, k::Number) =
-  x isa StridedCuVecOrDenseMat ? scal!(length(x), k, x) : (x .*= k)
-
-# Work around ambiguity with GPUArrays wrapper
-LinearAlgebra.rmul!(x::DenseCuArray{<:CublasFloat}, k::Real) =
-  invoke(rmul!, Tuple{typeof(x), Number}, x, k)
-
-function LinearAlgebra.dot(x::StridedCuVector{T},
-                           y::StridedCuVector{T}) where T<:Union{Float16, CublasReal}
+# dot of strided arrays with element types cuBLAS doesn't support. GPUArrays only calls this
+# hook with nonempty operands of the same length and element type.
+function GPUArrays.blas_dot(x::StridedCuArray{T}, y::StridedCuArray{T}) where {T}
     n = length(x)
-    n==length(y) || throw(DimensionMismatch("dot product arguments have lengths $(length(x)) and $(length(y))"))
-    dot(n, x, y)
-end
-
-function LinearAlgebra.dot(x::StridedCuVector{T},
-                           y::StridedCuVector{T}) where T<:Union{ComplexF16, CublasComplex}
-    n = length(x)
-    n==length(y) || throw(DimensionMismatch("dot product arguments have lengths $(length(x)) and $(length(y))"))
-    dotc(n, x, y)
-end
-
-# resolve ambiguities with generic wrapper below
-LinearAlgebra.dot(x::CuArray{T}, y::CuArray{T}) where T<:Union{Float32, Float64, ComplexF32, ComplexF64} =
-    invoke(LinearAlgebra.dot, Tuple{StridedCuArray{T}, StridedCuArray{T}}, x, y)
-
-# generic fallback
-function LinearAlgebra.dot(x::AnyCuArray{T1}, y::AnyCuArray{T2}) where {T1,T2}
-    n = length(x)
-    n==length(y) || throw(DimensionMismatch("dot product arguments have lengths $(length(x)) and $(length(y))"))
-
-    n == 0 && return zero(promote_type(T1, T2))
     # custom kernel using simple linear indexing and atomic additions,
     # resulting in about 10% speed-up compared to a simple mapreduce.
     function kernel(x, y, res::AbstractArray{T}, shuffle) where {T}
@@ -76,50 +29,48 @@ function LinearAlgebra.dot(x::AnyCuArray{T1}, y::AnyCuArray{T2}) where {T1,T2}
     end
 
     dev = device()
-    let T = promote_type(T1, T2)
-        # only use the above kernel if we don't care about determinism
-        # and if atomic operations are supported on these inputs
-        atomic = if capability(device()) >= v"7.0"
-            T <: Union{Int16, Int32, Int64, Float16, Float32, Float64}
-        else
-            T <: Union{Int32, Int64, Float32, Float64}
-        end
-        if CUDACore.math_mode() == CUDACore.PEDANTIC_MATH || !atomic
-            return mapreduce((x,y)->LinearAlgebra.dot(x, y), +, x, y; init=zero(T))
-        end
-
-        res = CUDACore.zeros(T, 1)
-
-        # be conservative about using shuffle instructions
-        shuffle = T <: Union{Bool,
-                             UInt8, UInt16, UInt32, UInt64, UInt128,
-                             Int8, Int16, Int32, Int64, Int128,
-                             Float16, Float32, Float64,
-                             ComplexF16, ComplexF32, ComplexF64}
-
-        # how many threads do we want?
-        # reduce_block(shuffle=true) requires the block to consist of full warps.
-        wanted_threads = shuffle ? nextwarp(dev, n) : n
-        function compute_threads(max_threads)
-            if wanted_threads > max_threads
-                shuffle ? prevwarp(dev, max_threads) : max_threads
-            else
-                wanted_threads
-            end
-        end
-
-        # how many threads can we launch?
-        compute_shmem(threads) = shuffle ? 0 : threads*sizeof(T)
-        call = CUDACore.KernelCall(kernel, x, y, res, Val(shuffle))
-        compiled = CUDACore.kernel_compile(call)
-        config = launch_configuration(compiled.fun; shmem=compute_shmem∘compute_threads)
-        threads = compute_threads(config.threads)
-        blocks = min(config.blocks, cld(n, threads))
-        shmem = compute_shmem(threads)
-        CUDACore.kernel_launch(compiled, call; threads, blocks, shmem)
-
-        CUDACore.@allowscalar res[]
+    # only use the above kernel if we don't care about determinism
+    # and if atomic operations are supported on these inputs
+    atomic = if capability(device()) >= v"7.0"
+        T <: Union{Int16, Int32, Int64, Float16, Float32, Float64}
+    else
+        T <: Union{Int32, Int64, Float32, Float64}
     end
+    if CUDACore.math_mode() == CUDACore.PEDANTIC_MATH || !atomic
+        return mapreduce((x,y)->LinearAlgebra.dot(x, y), +, x, y; init=zero(T))
+    end
+
+    res = CUDACore.zeros(T, 1)
+
+    # be conservative about using shuffle instructions
+    shuffle = T <: Union{Bool,
+                         UInt8, UInt16, UInt32, UInt64, UInt128,
+                         Int8, Int16, Int32, Int64, Int128,
+                         Float16, Float32, Float64,
+                         ComplexF16, ComplexF32, ComplexF64}
+
+    # how many threads do we want?
+    # reduce_block(shuffle=true) requires the block to consist of full warps.
+    wanted_threads = shuffle ? nextwarp(dev, n) : n
+    function compute_threads(max_threads)
+        if wanted_threads > max_threads
+            shuffle ? prevwarp(dev, max_threads) : max_threads
+        else
+            wanted_threads
+        end
+    end
+
+    # how many threads can we launch?
+    compute_shmem(threads) = shuffle ? 0 : threads*sizeof(T)
+    call = CUDACore.KernelCall(kernel, x, y, res, Val(shuffle))
+    compiled = CUDACore.kernel_compile(call)
+    config = launch_configuration(compiled.fun; shmem=compute_shmem∘compute_threads)
+    threads = compute_threads(config.threads)
+    blocks = min(config.blocks, cld(n, threads))
+    shmem = compute_shmem(threads)
+    CUDACore.kernel_launch(compiled, call; threads, blocks, shmem)
+
+    CUDACore.@allowscalar res[]
 end
 
 # three-argument dot: avoid materializing A*y
@@ -211,27 +162,6 @@ function LinearAlgebra.dot(x::AnyCuArray{T1}, A::AnyCuArray{T2}, y::AnyCuArray{T
     end
 end
 
-function LinearAlgebra.:(*)(transx::Transpose{<:Any,<:StridedCuVector{T}},
-                            y::StridedCuVector{T}) where T<:Union{ComplexF16, CublasComplex}
-    x = transx.parent
-    n = length(x)
-    n==length(y) || throw(DimensionMismatch("dot product arguments have lengths $(length(x)) and $(length(y))"))
-    return dotu(n, x, y)
-end
-
-# cuBLAS' nrm2 mishandles subnormal elements of single- and double-precision inputs: it
-# drops their contribution or inflates it, depending on the input and the version (seen
-# from 12.5 through 13.10). GPUArrays' generic norm doesn't, and is at least as fast. The
-# half-precision variants compute in single precision, where their elements are normal.
-function LinearAlgebra.norm(x::StridedCuVecOrDenseMat{<:Union{Float16, ComplexF16}},
-                            p::Real=2)
-    if p == 2
-        return nrm2(x)
-    else
-        return invoke(norm, Tuple{AnyGPUArray, Real}, x, p)
-    end
-end
-LinearAlgebra.norm(x::Diagonal{T, <:StridedCuVector{T}}, p::Real=2) where {T<:Union{Float16, ComplexF16, CublasFloat}} = norm(x.diag, p)
 LinearAlgebra.norm2(x::StridedCuVecOrDenseMat{<:Union{Float16, ComplexF16, CublasFloat}}) = norm(x, 2)
 
 # exact powers of two whose product scales `s` into [0.5, 1). It takes two, because the
@@ -263,7 +193,7 @@ function LinearAlgebra.normalize!(x::StridedCuVecOrDenseMat{T}, p::Real=2) where
         x ./= nrm
         return x
     elseif p == 2
-        # avoiding nrm2 (see `norm` above) costs a second pass over `x`: one to find the
+        # avoiding nrm2 (see `blas_nrm2` below) costs a second pass over `x`: one to find the
         # largest component, and one to sum the squares scaled by it, which can't
         # overflow, or underflow to zero.
         dims = ntuple(identity, ndims(x))
@@ -283,58 +213,6 @@ end
 LinearAlgebra.normalize(x::StridedCuVecOrDenseMat{T}, p::Real=2) where {T<:Union{Float16, CublasFloat}} =
     normalize!(copy(x), p)
 
-LinearAlgebra.BLAS.asum(x::StridedCuArray{<:CublasFloat}) = asum(length(x), x)
-
-function LinearAlgebra.axpy!(alpha::Number, x::StridedCuArray{T}, y::StridedCuArray{T}) where T<:Union{Float16, ComplexF16, CublasFloat}
-    length(x)==length(y) || throw(DimensionMismatch("axpy arguments have lengths $(length(x)) and $(length(y))"))
-    axpy!(length(x), alpha, x, y)
-end
-
-function LinearAlgebra.axpby!(alpha::Number, x::StridedCuArray{T}, beta::Number, y::StridedCuArray{T}) where T<:Union{Float16, ComplexF16, CublasFloat}
-    length(x)==length(y) || throw(DimensionMismatch("axpby arguments have lengths $(length(x)) and $(length(y))"))
-    axpby!(length(x), alpha, x, beta, y)
-end
-
-function LinearAlgebra.rotate!(x::StridedCuArray{T}, y::StridedCuArray{T}, c::Number, s::Number) where T<:CublasFloat
-    nx = length(x)
-    ny = length(y)
-    nx==ny || throw(DimensionMismatch("rotate arguments have lengths $nx and $ny"))
-    rot!(nx, x, y, c, s)
-end
-
-function LinearAlgebra.reflect!(x::StridedCuArray{T}, y::StridedCuArray{T}, c::Number, s::Number) where T<:CublasFloat
-    nx = length(x)
-    ny = length(y)
-    nx==ny || throw(DimensionMismatch("reflect arguments have lengths $nx and $ny"))
-    rot!(nx, x, y, c, s)
-    scal!(ny, -real(one(T)), y)
-    x, y
-end
-
-# `Givens{T}` stores the cosine as a `T`, so complex rotations carry a complex `c` with a
-# zero imaginary part; cuBLAS takes a real one.
-function LinearAlgebra.lmul!(G::LinearAlgebra.Givens, A::StridedCuVecOrMat{T}) where T<:CublasFloat
-    if G.i2 > size(A, 1)
-        throw(DimensionMismatch("column indices for rotation are outside the matrix"))
-    end
-    rotate!(view(A, G.i1, :), view(A, G.i2, :), convert(real(T), G.c), G.s)
-    return A
-end
-
-function LinearAlgebra.rmul!(A::StridedCuMatrix{T}, G::LinearAlgebra.Givens) where T<:CublasFloat
-    if G.i2 > size(A, 2)
-        throw(DimensionMismatch("column indices for rotation are outside the matrix"))
-    end
-    rotate!(view(A, :, G.i1), view(A, :, G.i2), convert(real(T), G.c), -conj(G.s))
-    return A
-end
-
-
-
-#
-# BLAS 2
-#
-
 # work around upstream breakage from JuliaLang/julia#55547
 @static if VERSION >= v"1.11.2"
     const CuUpperOrUnitUpperTriangular = LinearAlgebra.UpperOrUnitUpperTriangular{
@@ -347,51 +225,12 @@ end
     LinearAlgebra.istril(::CuLowerOrUnitLowerTriangular) = true
 end
 
-
-
-#
-# BLAS 3
-#
-
 # fallback for weird Complex edge cases
 const AdjOrTransOrCuMatrix{T} = Union{StridedCuMatrix{T}, AdjOrTrans{<:T,<:StridedCuMatrix{T}}}
 LinearAlgebra.mul!(C::StridedCuVecOrMat{T}, A::AdjOrTransOrCuMatrix{T}, B::Adjoint{T, <:Transpose{T, <:StridedCuMatrix{T}}}, α::Number, β::Number) where {T<:Complex} = mul!(C, A, conj(parent(parent(B))), α, β)
 LinearAlgebra.mul!(C::StridedCuVecOrMat{T}, A::AdjOrTransOrCuMatrix{T}, B::Transpose{T, <:Adjoint{T, <:StridedCuMatrix{T}}}, α::Number, β::Number) where {T<:Complex} = mul!(C, A, conj(parent(parent(B))), α, β)
 LinearAlgebra.mul!(C::StridedCuVecOrMat{T}, A::Adjoint{T, <:Transpose{T, <:StridedCuMatrix{T}}}, B::AdjOrTransOrCuMatrix{T}, α::Number, β::Number) where {T<:Complex} = mul!(C, conj(parent(parent(A))), B, α, β)
 LinearAlgebra.mul!(C::StridedCuVecOrMat{T}, A::Transpose{T, <:Adjoint{T, <:StridedCuMatrix{T}}}, B::AdjOrTransOrCuMatrix{T}, α::Number, β::Number) where {T<:Complex} = mul!(C, conj(parent(parent(A))), B, α, β)
-
-# triangular
-
-## tri-tri-mul!
-function LinearAlgebra.generic_trimatmul!(C::StridedCuMatrix{T}, uplocA, isunitcA, tfunA::Function, A::StridedCuMatrix{T}, triB::UpperOrLowerTriangular{T,<:AdjOrTransOrCuMatrix{T}}) where {T<:CublasFloat}
-    uplocB = LinearAlgebra.uplo_char(triB)
-    isunitcB = LinearAlgebra.isunit_char(triB)
-    B = parent(triB)
-    tfunB = LinearAlgebra.wrapperop(B)
-    transa = tfunA === identity ? 'N' : tfunA === transpose ? 'T' : 'C'
-    transb = tfunB === identity ? 'N' : tfunB === transpose ? 'T' : 'C'
-    # one operand gets its other triangle zeroed so cuBLAS can treat it as a full matrix;
-    # do so on a copy, which also gives cuBLAS a layout it can address
-    blas_output(C) do C
-        if uplocA == 'L' && tfunA === identity && tfunB === identity && uplocB == 'U' && isunitcB == 'N' # lower * upper
-            trmm!('L', uplocA, transa, isunitcA, one(T), blas_input(A), triu!(copy(B)), C)
-        elseif uplocA == 'U' && tfunA === identity && tfunB === identity && uplocB == 'L' && isunitcB == 'N' # upper * lower
-            trmm!('L', uplocA, transa, isunitcA, one(T), blas_input(A), tril!(copy(B)), C)
-        elseif uplocA == 'U' && tfunA === identity && tfunB !== identity && uplocB == 'U' && isunitcA == 'N'
-            # operation is reversed to avoid executing the tranpose
-            trmm!('R', uplocB, transb, isunitcB, one(T), blas_input(parent(B)), triu!(copy(A)), C)
-        elseif uplocA == 'L' && tfunA !== identity && tfunB === identity && uplocB == 'L' && isunitcB == 'N'
-            trmm!('L', uplocA, transa, isunitcA, one(T), blas_input(A), tril!(copy(B)), C)
-        elseif uplocA == 'U' && tfunA !== identity && tfunB === identity && uplocB == 'U' && isunitcB == 'N'
-            trmm!('L', uplocA, transa, isunitcA, one(T), blas_input(A), triu!(copy(B)), C)
-        elseif uplocA == 'L' && tfunA === identity && tfunB !== identity && uplocB == 'L' && isunitcA == 'N'
-            trmm!('R', uplocB, transb, isunitcB, one(T), blas_input(parent(B)), tril!(copy(A)), C)
-        else
-            throw("mixed triangular-triangular multiplication") # TODO: rethink
-        end
-    end
-    return C
-end
 
 # GPUArrays implements LinearAlgebra's matrix products and triangular operations, and calls
 # these hooks for the operations that BLAS supports.
@@ -437,94 +276,34 @@ GPUArrays.blas_trmm!(side::AbstractChar, uplo::AbstractChar, trans::AbstractChar
 GPUArrays.blas_trsm!(side::AbstractChar, uplo::AbstractChar, trans::AbstractChar, diag::AbstractChar,
                      α::Union{Bool,T}, A::StridedCuMatrix{T}, B::StridedCuMatrix{T}) where {T<:CublasFloat} =
     trsm!(side, uplo, trans, diag, α, A, B)
+GPUArrays.blas_syrk!(uplo::AbstractChar, trans::AbstractChar, α::Union{Bool,T}, A::StridedCuMatrix{T},
+                     β::Union{Bool,T}, C::StridedCuMatrix{T}) where {T<:CublasFloat} =
+    syrk!(uplo, trans, α, A, β, C)
+GPUArrays.blas_herk!(uplo::AbstractChar, trans::AbstractChar, α::Real, A::StridedCuMatrix{T},
+                     β::Real, C::StridedCuMatrix{T}) where {T<:CublasComplex} =
+    herk!(uplo, trans, α, A, β, C)
+# GPUArrays subtracts complex matrices with a real coefficient
+GPUArrays.blas_geam!(tA::AbstractChar, tB::AbstractChar, α::Union{Bool,T,R}, A::StridedCuMatrix{T},
+                     β::Union{Bool,T,R}, B::StridedCuMatrix{T}, C::StridedCuMatrix{T}) where {R<:Union{Float32,Float64},T<:Union{R,Complex{R}}} =
+    geam!(tA, tB, α, A, β, B, C)
+GPUArrays.blas_dgmm!(side::AbstractChar, A::StridedCuMatrix{T}, x::StridedCuVector{T},
+                     C::StridedCuMatrix{T}) where {T<:CublasFloat} =
+    dgmm!(side, A, x, C)
 
-# Diagonal
-
-function LinearAlgebra.inv(D::Diagonal{T, <:CuArray{T}}) where {T}
-    Di = map(inv, D.diag)
-    if any(isinf, Di)
-        error("Singular Exception")
-    end
-    Diagonal(Di)
-end
-
-LinearAlgebra.rdiv!(A::CuArray, D::Diagonal) =  _rdiv!(A, A, D)
-
-Base.:/(A::CuArray, D::Diagonal) = _rdiv!(similar(A, typeof(oneunit(eltype(A)) / oneunit(eltype(D)))), A, D)
-
-function _rdiv!(B::CuArray, A::CuArray, D::Diagonal)
-    m, n = size(A, 1), size(A, 2)
-    if (k = length(D.diag)) != n
-        throw(DimensionMismatch("left hand side has $n columns but D is $k by $k"))
-    end
-    B .= A*inv(D)
-    B
-end
-
-# diagonal mul!
-function LinearAlgebra.mul!(C::CuMatrix{T}, A::CuMatrix{T}, B::Diagonal{T,<:CuVector}) where {T<:CublasFloat}
-    return dgmm!('R', A, B.diag, C)
-end
-
-function LinearAlgebra.mul!(C::CuMatrix{T}, A::Diagonal{T,<:CuVector}, B::CuMatrix{T}) where {T<:CublasFloat}
-    return dgmm!('L', B, A.diag, C)
-end
-
-function LinearAlgebra.lmul!(A::Diagonal{T,<:CuVector{T}}, B::CuMatrix{T}) where {T<:CublasFloat}
-    return dgmm!('L', B, A.diag, B)
-end
-
-function LinearAlgebra.rmul!(A::CuMatrix{T}, B::Diagonal{T,<:CuVector{T}}) where {T<:CublasFloat}
-    return dgmm!('R', A, B.diag, A)
-end
-
-# eltypes do not match
-function LinearAlgebra.lmul!(A::Diagonal{T,<:CuVector{T}}, B::CuMatrix) where {T<:CublasFloat}
-    @. B = A.diag * B
-    return B
-end
-function LinearAlgebra.lmul!(A::Diagonal{Td,<:CuVector{Td}}, B::Transpose{Tt, <:CuMatrix{Tt}}) where {Td<:CublasFloat, Tt<:CublasFloat}
-    @. B = A.diag * B
-    return B
-end
-function LinearAlgebra.lmul!(A::Diagonal{Td,<:CuVector{Td}}, B::Adjoint{Tt, <:CuMatrix{Tt}}) where {Td<:CublasFloat, Tt<:CublasFloat}
-    @. B = A.diag * B
-    return B
-end
-# eltypes do not match
-function LinearAlgebra.rmul!(A::CuMatrix, B::Diagonal{T,<:CuVector{T}}) where {T<:CublasFloat}
-    At = transpose(A)
-    @. At = B.diag * At
-    return A
-end
-function LinearAlgebra.rmul!(A::Transpose{Tt, <:CuMatrix{Tt}}, B::Diagonal{Td,<:CuVector{Td}}) where {Td<:CublasFloat, Tt<:CublasFloat}
-    At = parent(A)
-    @. At = B.diag * At
-    return transpose(At)
-end
-function LinearAlgebra.rmul!(A::Adjoint{Tt, <:CuMatrix{Tt}}, B::Diagonal{Td,<:CuVector{Td}}) where {Td<:CublasFloat, Tt<:CublasFloat}
-    At = parent(A)
-    @. At = adjoint(B.diag) * At
-    return adjoint(At)
-end
-
-# symmetric mul!
-
-op_wrappers = ((identity, T -> 'N', identity),
-               (T -> :(Transpose{T, <:$T}), T -> 'T', A -> :(parent($A))),
-               (T -> :(Adjoint{T, <:$T}), T -> T <: Real ? 'T' : 'C', A -> :(parent($A))))
-
-for op in (:(+), :(-))
-    for (wrapa, transa, unwrapa) in op_wrappers, (wrapb, transb, unwrapb) in op_wrappers
-        TypeA = wrapa(:(CuMatrix{T}))
-        TypeB = wrapb(:(CuMatrix{T}))
-        @eval Base.$op(A::$TypeA, B::$TypeB) where {T <: CublasFloat} = geam($transa(T), $transb(T), one(T), $(unwrapa(:A)), $(op)(one(T)), $(unwrapb(:B)))
-    end
-end
-
-# fast transpose using geam
-function LinearAlgebra.transpose!(dest::CuMatrix{T}, src::CuMatrix{T}) where {T <: Union{Float32, Float64, ComplexF32, ComplexF64}}
-    axes(dest) == reverse(axes(src)) || throw(DimensionMismatch("axes of the destination are incompatible with that of the source"))
-    geam!('T', 'T', one(T), src, zero(T), src, dest)
-    return dest
-end
+GPUArrays.blas_scal!(α::Number, x::StridedCuVecOrDenseMat{<:CublasFloat}) = scal!(length(x), α, x)
+GPUArrays.blas_dot(x::StridedCuVecOrDenseMat{T}, y::StridedCuVecOrDenseMat{T}) where {T<:Union{Float16, CublasReal}} =
+    dot(length(x), x, y)
+GPUArrays.blas_dot(x::StridedCuVecOrDenseMat{T}, y::StridedCuVecOrDenseMat{T}) where {T<:Union{ComplexF16, CublasComplex}} =
+    dotc(length(x), x, y)
+GPUArrays.blas_dotu(x::StridedCuVector{T}, y::StridedCuVector{T}) where {T<:Union{ComplexF16, CublasComplex}} =
+    dotu(length(x), x, y)
+# cuBLAS' nrm2 mishandles subnormal elements of single- and double-precision inputs (seen
+# from 12.5 through 13.10). The half-precision variants compute in single precision.
+GPUArrays.blas_nrm2(x::StridedCuVecOrDenseMat{<:Union{Float16, ComplexF16}}) = nrm2(x)
+GPUArrays.blas_asum(x::StridedCuVecOrDenseMat{<:CublasFloat}) = asum(length(x), x)
+GPUArrays.blas_axpy!(α::Number, x::StridedCuVecOrDenseMat{T}, y::StridedCuVecOrDenseMat{T}) where {T<:Union{Float16, ComplexF16, CublasFloat}} =
+    axpy!(length(x), α, x, y)
+GPUArrays.blas_axpby!(α::Number, x::StridedCuVecOrDenseMat{T}, β::Number, y::StridedCuVecOrDenseMat{T}) where {T<:Union{Float16, ComplexF16, CublasFloat}} =
+    axpby!(length(x), α, x, β, y)
+GPUArrays.blas_rot!(x::StridedCuVecOrDenseMat{T}, y::StridedCuVecOrDenseMat{T}, c::Real, s::Number) where {T<:CublasFloat} =
+    rot!(length(x), x, y, c, s)
