@@ -63,6 +63,15 @@ precompile(Tuple{typeof(compiler_config), CuDevice})
 precompile(Tuple{typeof(Core.kwcall), @NamedTuple{kernel::Bool}, typeof(compiler_config),
                  CuDevice})
 
+# waiting for the GPU: the worker thread that `cooperative_wait` hands the wait to calls
+# `perform!` dynamically. (the request type includes the result type GPUToolbox infers for
+# `worker_synchronize`.)
+for obj in (CuStream, CuEvent, CuContext)
+    precompile(Tuple{typeof(GPUToolbox.perform!),
+                     GPUToolbox.WaitRequest{typeof(worker_synchronize), Tuple{obj, CuContext},
+                                            CUresult}})
+end
+
 # scalar reference (used by cuBLAS for alpha/beta parameters)
 precompile(Tuple{Type{CuRefValue{Float32}}, Float32})
 precompile(Tuple{typeof(pool_free), Managed{DeviceMemory}})

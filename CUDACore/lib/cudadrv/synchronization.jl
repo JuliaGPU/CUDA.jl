@@ -75,7 +75,9 @@ function synchronize_object(obj::SyncObject; blocking::Bool, spin::Bool)
         drain_retired(ALLOC_DRAIN_LIMIT)
 
         if nonblocking
-            ctx = obj isa CuContext ? obj : obj.ctx === nothing ? context() : obj.ctx
+            # (the context has to be inferred concretely, or `cooperative_wait` is called
+            #  dynamically, with a specialization that isn't in the package image)
+            ctx = obj isa CuContext ? obj : @something(obj.ctx, context())
             res = cooperative_wait(worker_synchronize, (obj, ctx);
                                    isdone = pollable ? worker_isdone : nothing, spin)
             if res === nothing && pollable
