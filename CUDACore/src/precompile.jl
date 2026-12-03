@@ -63,6 +63,12 @@ precompile(Tuple{typeof(compiler_config), CuDevice})
 precompile(Tuple{typeof(Core.kwcall), @NamedTuple{kernel::Bool}, typeof(compiler_config),
                  CuDevice})
 
+# called from inside CUDA libraries' calls, where compiling them would allocate and lock
+for stream in (CUstream, Ptr{Cvoid})
+    precompile(Tuple{typeof(try_pool_alloc), Csize_t, stream})
+    precompile(Tuple{typeof(try_pool_free), CuPtr{Cvoid}, Csize_t, stream})
+end
+
 # releasing retired resources periodically, in a task of its own. that also releases the
 # memory freed outside of a pool, by synchronizing an event (see `record_free_events`).
 precompile(Tuple{typeof(drain_retired_periodically)})

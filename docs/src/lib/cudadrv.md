@@ -323,3 +323,11 @@ unsafe_wrap(::Type{CuGraph}, ::CUgraph)
 ```@docs
 resource_finalizer
 ```
+
+## Single allocations from the memory pool
+
+```@docs
+pool_create
+try_pool_alloc
+try_pool_free
+```
