@@ -126,6 +126,7 @@ respect any users of the context, and might make other objects unusable.
 """
 function unsafe_destroy!(ctx::CuContext)
     if isvalid(ctx)
+        hostcall_forget!(ctx)
         cuCtxDestroy_v2(ctx)
         if driver_version() >= v"12"
             @lock destroyed_contexts_lock begin
@@ -268,6 +269,7 @@ in the current process. Note that this forcibly invalidates all contexts derived
 primary context, and as a result outstanding resources might become invalid.
 """
 function unsafe_reset!(pctx::CuPrimaryContext)
+    isactive(pctx) && CuContext(hostcall_forget!, pctx)
     if driver_version() >= v"11"
         cuDevicePrimaryCtxReset_v2(pctx.dev)
     else

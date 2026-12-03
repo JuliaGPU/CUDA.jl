@@ -55,7 +55,8 @@ function synchronize_object(obj::SyncObject; blocking::Bool, spin::Bool)
     # there is no way to poll an entire context (querying the legacy stream does not cover
     # non-blocking streams)
     pollable = !(obj isa CuContext)
-    nonblocking = !blocking && use_nonblocking_synchronization
+    # (hostcall handlers run on a foreign thread, which must not wait on the scheduler)
+    nonblocking = !blocking && use_nonblocking_synchronization && !on_hostcall_server()
 
     # if polling finds the object to be done, there's no need to synchronize again: `isdone`
     # reports errors, and a successful query counts as synchronization (e.g., for accessing
@@ -158,6 +159,7 @@ function device_synchronize(; blocking::Bool=false, spin::Bool=true)
     else
         synchronize_object(ctx; blocking, spin)
     end
+    hostcall_synchronize()
     check_exceptions()
 end
 
@@ -184,6 +186,7 @@ function synchronize(stream::CuStream=stream(); blocking::Bool=false, spin::Bool
         synchronize_object(stream; blocking, spin)
     end
     epoch === nothing || mark_completed!(order, epoch)
+    hostcall_synchronize()
     check_exceptions()
 end
 
