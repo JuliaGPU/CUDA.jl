@@ -63,15 +63,6 @@ precompile(Tuple{typeof(compiler_config), CuDevice})
 precompile(Tuple{typeof(Core.kwcall), @NamedTuple{kernel::Bool}, typeof(compiler_config),
                  CuDevice})
 
-# waiting for the GPU: the worker thread that `cooperative_wait` hands the wait to calls
-# `perform!` dynamically. (the request type includes the result type GPUToolbox infers for
-# `worker_synchronize`.)
-for obj in (CuStream, CuEvent, CuContext)
-    precompile(Tuple{typeof(GPUToolbox.perform!),
-                     GPUToolbox.WaitRequest{typeof(worker_synchronize), Tuple{obj, CuContext},
-                                            CUresult}})
-end
-
 # releasing retired resources periodically, in a task of its own. that also releases the
 # memory freed outside of a pool, by synchronizing an event (see `record_free_events`).
 precompile(Tuple{typeof(drain_retired_periodically)})
