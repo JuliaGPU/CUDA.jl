@@ -38,42 +38,34 @@ cannot be satisfied.
   return Managed(mem; owned_allocation=true)
 end
 @inline function _pool_alloc(::Type{DeviceMemory}, sz, state)
-
-    mem = if stream_ordered(state.device)
-      pool_mark!(state.device, true)
-      pool = pool_create(state.device)
-
-      retry_reclaim(isnothing) do
-        memory_limit_exceeded(sz) && return nothing
-
-        # try the actual allocation
-        try
-          alloc(DeviceMemory, sz; async=true, state.stream, pool)
-        catch err
-          isa(err, OutOfGPUMemoryError) || rethrow()
-          return nothing
-        end
-      end
-    else
-      retry_reclaim(isnothing) do
-        memory_limit_exceeded(sz) && return nothing
-
-        # try the actual allocation
-        try
-          alloc(DeviceMemory, sz; async=false)
-        catch err
-          isa(err, OutOfGPUMemoryError) || rethrow()
-          return nothing
-        end
-      end
+  if stream_ordered(state.device)
+    pool = device_pool(state.device)
+    ptr = retry_reclaim(isnothing) do
+      # reclaiming may have switched tasks, and the stream may be a default one, which
+      # belongs to the current context
+      initialize_context()
+      status, addr = alloc_from_pool(pool, sz, state.stream.handle)
+      status == SUCCESS && return addr
+      status == ERROR_OUT_OF_MEMORY || throw_api_error(status)
+      discard_driver_log()
+      return nothing
     end
-    # NOTE: the `retry_reclaim` body is duplicated to work around
-    #       closure capture issues with the `pool` variable
-    mem === nothing && throw(OutOfGPUMemoryError(sz))
+    ptr === nothing && throw(OutOfGPUMemoryError(sz))
+    return DeviceMemory(state.device, state.context, ptr, sz, true)
+  end
 
-    account!(memory_stats(state.device), sz)
-
-    mem
+  mem = retry_reclaim(isnothing) do
+    memory_limit_exceeded(sz) && return nothing
+    try
+      alloc(DeviceMemory, sz; async=false)
+    catch err
+      isa(err, OutOfGPUMemoryError) || rethrow()
+      return nothing
+    end
+  end
+  mem === nothing && throw(OutOfGPUMemoryError(sz))
+  account!(memory_stats(state.device), sz)
+  return mem
 end
 @inline function _pool_alloc(::Type{UnifiedMemory}, sz, state)
   # NOTE: allocating unified memory rarely fails, as it is only backed by physical memory

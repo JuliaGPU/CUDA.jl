@@ -264,25 +264,16 @@ function memory_limits()
   end::NamedTuple{(:soft, :hard), Tuple{UInt,UInt}}
 end
 
+# whether allocating `bytes` without a memory pool would exceed the hard limit. (with a
+# pool, see `DevicePool`)
 function memory_limit_exceeded(bytes::Integer)
   limit = memory_limits()
   limit.hard > 0 || return false
 
-  dev = device()
-  used_bytes = if stream_ordered(dev) && driver_version() >= v"12.2"
-    # we configured the memory pool to do this for us
-    return false
-  elseif stream_ordered(dev)
-    pool = pool_create(dev)
-    Int(attribute(UInt64, pool, MEMPOOL_ATTR_RESERVED_MEM_CURRENT))
-  else
-    # NOTE: cannot use `memory_info()`, because it only reports total & free memory.
-    #       computing `total - free` would include memory allocated by other processes.
-    #       NVML does report used memory, but is slow, and not available on all platforms.
-    memory_stats().live
-  end
-
-  return used_bytes + bytes > limit.hard
+  # NOTE: cannot use `memory_info()`, because it only reports total & free memory.
+  #       computing `total - free` would include memory allocated by other processes.
+  #       NVML does report used memory, but is slow, and not available on all platforms.
+  return memory_stats().live + bytes > limit.hard
 end
 
 
@@ -590,7 +581,7 @@ function used_memory()
   # GPU is idle, while this is called right before synchronizing (by `maybe_collect`).
   dev = device()
   if stream_ordered(dev)
-    pool = pool_create(dev)
+    pool = device_pool(dev).pool
     Int(attribute(UInt64, pool, MEMPOOL_ATTR_USED_MEM_CURRENT))
   else
     missing
@@ -607,7 +598,7 @@ function cached_memory()
   # GPU is idle, while this is called right before synchronizing (by `maybe_collect`).
   dev = device()
   if stream_ordered(dev)
-    pool = pool_create(dev)
+    pool = device_pool(dev).pool
     Int(attribute(UInt64, pool, MEMPOOL_ATTR_RESERVED_MEM_CURRENT))
   else
     missing

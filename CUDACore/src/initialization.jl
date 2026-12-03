@@ -54,6 +54,8 @@ end
 function __init__()
     precompiling = ccall(:jl_generating_output, Cint, ()) != 0
 
+    Base.@atomic device_pools.pools = Union{Nothing,DevicePool}[]
+
     register_reclaimable!(host_cache)
     register_reclaimable!(unified_cache)
     register_reclaimable!(resource_holds)
