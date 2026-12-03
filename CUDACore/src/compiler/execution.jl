@@ -218,13 +218,27 @@ end
 # Keep the pipeline behind one function barrier for type-unstable argument tuples.
 # Generated, to pass the arguments to `kernel_pipeline` without splatting them.
 @inline @generated function compile_and_launch(backend, f::F, args::Tuple, ::Val{launch},
-                                               launch_kwargs::NamedTuple,
-                                               compiler_kwargs::NamedTuple) where {F,launch}
+                                               kwargs::NamedTuple) where {F,launch}
     argexprs = [:(args[$i]) for i in 1:fieldcount(args)]
     quote
+        launch_kwargs, compiler_kwargs = route_kwargs(kwargs, Val(launch))
         kernel_pipeline(backend, f, Val(launch), $(argexprs...);
                         launch_kwargs, compiler_kwargs...)
     end
+end
+
+# split the keyword arguments of a host-side `@cuda` launch into launch and compiler keyword
+# arguments, validating them. for a `NamedTuple` this folds away at compile time. it isn't
+# done when expanding the macro, as the names of splatted keyword arguments aren't known.
+@inline function route_kwargs(kwargs::NamedTuple, ::Val{launch}) where {launch}
+    options, launch_kwargs, compiler_kwargs =
+        partition_kwargs(kwargs, MACRO_KWARGS, LAUNCH_KWARGS)
+    isempty(options) ||
+        throw(ArgumentError("@cuda keyword argument '$(first(keys(options)))' cannot be splatted"))
+    if !launch && !isempty(launch_kwargs)
+        throw(ArgumentError("@cuda with launch=false does not support launch-time keyword arguments; use them when calling the kernel"))
+    end
+    return launch_kwargs, compiler_kwargs
 end
 
 # forwards the arguments as a tuple, see `launch_tuple(::CuFunction, ...)`
@@ -269,10 +283,10 @@ end
 
 ## high-level @cuda interface
 
-const MACRO_KWARGS = [:dynamic, :launch, :backend]
+const MACRO_KWARGS = (:dynamic, :launch, :backend)
 const COMPILER_KWARGS = [:kernel, :name, :always_inline, :debug_level, :minthreads, :maxthreads, :blocks_per_sm, :maxregs, :fastmath, :arch, :cap, :ptx, :codegen, :rdc]
-const LAUNCH_KWARGS = [:cooperative, :dependent, :blocks, :threads, :clustersize, :shmem,
-                       :stream]
+const LAUNCH_KWARGS = (:cooperative, :dependent, :blocks, :threads, :clustersize, :shmem,
+                       :stream)
 
 
 """
@@ -301,100 +315,84 @@ Several keyword arguments are supported that influence the behavior of `@cuda`.
   [`dynamic_cufunction`](@ref)
 - arguments that influence kernel launch: see [`CUDACore.HostKernel`](@ref) and
   [`CUDACore.DeviceKernel`](@ref)
+
+Compiler and launch keyword arguments can also be splatted from a `NamedTuple` (or any
+other collection of keyword arguments), as in a function call:
+
+```julia
+config = (; threads=256, maxregs=32)
+@cuda blocks=4 config... kernel(a)
+```
+
+As in a function call, a keyword argument can only be written out once, and when a splat
+supplies one that also occurs elsewhere, the rightmost occurrence takes precedence. The
+`launch`, `dynamic` and `backend` keyword arguments cannot be splatted, and splatting is not
+supported with `dynamic=true`.
 """
 macro cuda(ex...)
-    # destructure the `@cuda` expression
-    call = ex[end]
-    kwargs = map(ex[1:end-1]) do kwarg
-        if kwarg isa Symbol
-            :($kwarg = $kwarg)
-        elseif Meta.isexpr(kwarg, :(=))
-            kwarg
-        else
-            throw(ArgumentError("Invalid keyword argument '$kwarg'"))
-        end
-    end
-
-    # destructure the kernel call
-    Meta.isexpr(call, :call) || throw(ArgumentError("second argument to @cuda should be a function call"))
-    f = call.args[1]
-    args = call.args[2:end]
-
-    code = quote end
-    vars, var_exprs = assign_args!(code, args)
-
-    # group keyword argument. Backend-specific compiler kwargs land in
-    # `other_kwargs` and are forwarded to `kernel_compile`; the backend
-    # validates them.
-    macro_kwargs, compiler_kwargs, call_kwargs, other_kwargs =
-        split_kwargs(kwargs, MACRO_KWARGS, COMPILER_KWARGS, LAUNCH_KWARGS)
+    p = parse_launch_macro(ex; name="@cuda", options=MACRO_KWARGS)
 
     # handle keyword arguments that influence the macro's behavior
-    dynamic = false
-    should_launch = true
-    backend_expr = :($LLVMBackend())
-    for kwarg in macro_kwargs
-        key::Symbol, val = kwarg.args
-        if key === :dynamic
-            isa(val, Bool) || throw(ArgumentError("`dynamic` keyword argument to @cuda should be a constant value"))
-            dynamic = val::Bool
-        elseif key === :launch
-            isa(val, Bool) || throw(ArgumentError("`launch` keyword argument to @cuda should be a constant value"))
-            should_launch = val::Bool
-        elseif key === :backend
-            backend_expr = val
-        else
-            throw(ArgumentError("Unsupported keyword argument '$key'"))
-        end
-    end
-    if !should_launch && !isempty(call_kwargs)
-        error("@cuda with launch=false does not support launch-time keyword arguments; use them when calling the kernel")
-    end
+    dynamic = get(p.options, :dynamic, false)
+    isa(dynamic, Bool) || throw(ArgumentError("`dynamic` keyword argument to @cuda should be a constant value"))
+    should_launch = get(p.options, :launch, true)
+    isa(should_launch, Bool) || throw(ArgumentError("`launch` keyword argument to @cuda should be a constant value"))
+    backend_expr = get(p.options, :backend, :($LLVMBackend()))
 
     # FIXME: macro hygiene wrt. escaping kwarg values (this broke with 1.5)
     #        we esc() the whole thing now, necessitating gensyms...
-    @gensym f_var kernel_args kernel_tt kernel backend backend_raw call
+    @gensym f_var kernel_args kernel_tt kernel backend backend_raw
     if dynamic
         # FIXME: we could probably somehow support kwargs with constant values by either
         #        saving them in a global Dict here, or trying to pick them up from the Julia
         #        IR when processing the dynamic parallelism marker
-        isempty(compiler_kwargs) || error("@cuda dynamic parallelism does not support compiler keyword arguments")
-        isempty(other_kwargs) ||
-            error("@cuda dynamic parallelism does not support backend-specific compiler keyword arguments")
+        for kwarg in p.kwargs
+            Meta.isexpr(kwarg, :(...)) &&
+                error("@cuda dynamic parallelism does not support splatted keyword arguments")
+            key = kwarg.args[1]
+            key in COMPILER_KWARGS &&
+                error("@cuda dynamic parallelism does not support compiler keyword arguments")
+            key in LAUNCH_KWARGS ||
+                error("@cuda dynamic parallelism does not support backend-specific compiler keyword arguments")
+        end
+        if !should_launch && !isempty(p.kwargs)
+            error("@cuda with launch=false does not support launch-time keyword arguments; use them when calling the kernel")
+        end
 
         # dynamic, device-side kernel launch
-        push!(code.args,
-            quote
-                # we're in kernel land already, so no need to cudaconvert arguments
-                $kernel_args = ($(var_exprs...),)
-                $kernel_tt = $argument_types($kernel_args)
-                $kernel = $dynamic_cufunction($f, $kernel_tt)
-                if $should_launch
-                    $launch_converted($kernel, $kernel_args; $(call_kwargs...))
-                end
-                $kernel
-             end)
+        code = quote
+            # we're in kernel land already, so no need to cudaconvert arguments
+            $kernel_args = ($(p.args...),)
+            $kernel_tt = $argument_types($kernel_args)
+            $kernel = $dynamic_cufunction($(p.callee), $kernel_tt)
+            if $should_launch
+                $launch_converted($kernel, $kernel_args; $(p.kwargs...))
+            end
+            $kernel
+        end
     else
-        # regular, host-side kernel launch
-        push!(code.args,
-            quote
-                # Accept either an `AbstractBackend` instance or a module
-                # providing `DefaultBackend()` (e.g. `backend=cuTile`).
-                # Inference folds the branch away on concretely-typed inputs.
-                $backend = let $backend_raw = $backend_expr
-                    $backend_raw isa $AbstractBackend ? $backend_raw : $backend_raw.DefaultBackend()
-                end
-                $f_var = $f
-                $kernel = $compile_and_launch($backend, $f_var, ($(var_exprs...),),
-                                              Val($should_launch), (; $(call_kwargs...)),
-                                              (; $(compiler_kwargs...), $(other_kwargs...)))
-                $kernel
-             end)
+        # regular, host-side kernel launch. the keyword arguments are evaluated together,
+        # as in a function call, and routed to the launch or the compiler at compile time.
+        # backend-specific compiler keyword arguments are forwarded to `kernel_compile`;
+        # the backend validates them.
+        code = quote
+            # Accept either an `AbstractBackend` instance or a module
+            # providing `DefaultBackend()` (e.g. `backend=cuTile`).
+            # Inference folds the branch away on concretely-typed inputs.
+            $backend = let $backend_raw = $backend_expr
+                $backend_raw isa $AbstractBackend ? $backend_raw : $backend_raw.DefaultBackend()
+            end
+            $f_var = $(p.callee)
+            $kernel = $compile_and_launch($backend, $f_var, ($(p.args...),),
+                                          $(Val(should_launch)), (; $(p.kwargs...)))
+            $kernel
+        end
     end
 
     # wrap everything in a let block so that temporary variables don't leak in the REPL
     return esc(quote
         let
+            $(p.bindings)
             $code
         end
     end)

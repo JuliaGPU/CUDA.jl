@@ -61,6 +61,12 @@ CUDA 13 driver. Requires CUDA_Runtime_jll 0.26 and CUDNN_jll 9.28.
   inlined can then get their own register allocation, which can avoid spills in a
   register-heavy callee of a large kernel, but can also raise the kernel's register count
   and lower its occupancy.
+- `@cuda` accepts splatted keyword arguments, e.g. `@cuda blocks=n config... kernel(a)`
+  with `config = (; threads=256, maxregs=32)`, and routes each to compilation or launch
+  by name at run time. As a consequence, the compiler and launch keyword arguments of a
+  host-side launch are evaluated in the order they are written, and launch keyword arguments
+  combined with `launch=false` are reported when the launch executes, instead of when the
+  macro is expanded. Writing `launch`, `dynamic` or `backend` more than once is now an error.
 - cuFFT fuses broadcasts into transforms that are written with the `@~` macro of
   LazyArrays.jl, e.g. `abs2.(@~ p * (w .* x))` windows, transforms and takes the power in a
   single pass ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This uses cuFFT's

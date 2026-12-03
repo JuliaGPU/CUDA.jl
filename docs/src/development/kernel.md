@@ -107,6 +107,16 @@ julia> a
 As shown above, the `threadIdx` etc. values from CUDA C are available as functions returning
 a `NamedTuple` with `x`, `y`, and `z` fields. The intrinsics return 1-based indices.
 
+A launch configuration that is computed elsewhere, e.g. by an autotuner, can be splatted
+into `@cuda` like keyword arguments into a function call. Compiler keyword arguments
+(see [`cufunction`](@ref)) can be mixed in:
+
+```julia-repl
+julia> config = (; threads=length(a), maxregs=32);
+
+julia> @cuda config... my_kernel(a);
+```
+
 
 ## Kernel compilation requirements
 
