@@ -86,6 +86,10 @@ end
 
 # the shadow of a constant argument is a zero of the same shape
 @inline converted_shadow(config, x::Const, i) = cudaconvert(EnzymeCore.make_zero(x.val))
+# a mixed-activity argument boxes its shadow in a `Ref`, which `cudaconvert` would otherwise
+# convert to a `KernelRefValue` instead of converting the shadow itself
+@inline converted_shadow(config, x::Union{MixedDuplicated, BatchMixedDuplicated}, i) =
+    cudaconvert(shadow_lane(config, x, i)[])
 @inline converted_shadow(config, x, i) = cudaconvert(shadow_lane(config, x, i))
 
 function EnzymeCore.EnzymeRules.forward(config, ofn::Const{typeof(cudaconvert)},
