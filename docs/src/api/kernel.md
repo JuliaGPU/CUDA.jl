@@ -131,6 +131,13 @@ shfl_xor_sync
 ```
 
 
+## Host calls
+
+```@docs
+@hostcall
+CUDACore.HostcallException
+```
+
 ## Assertions
 
 ```@docs
