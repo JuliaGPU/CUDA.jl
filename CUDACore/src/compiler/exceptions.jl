@@ -86,6 +86,7 @@ end
 
 # check the exception flags on every API call, similarly to how CUDA handles errors
 function check_exceptions()
+    check_hostcall_exceptions()
     for (ctx, mem, tables) in exception_flags()
         # (how the driver reports a destroyed context's handle can change over time, so
         #  stop checking it)

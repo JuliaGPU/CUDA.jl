@@ -24,6 +24,16 @@ end
     @test_throws "hostcall functions and arguments must be isbits" @cuda launch=false badarg()
 end
 
+@testset "128-bit integers" begin
+    # before Julia 1.12, x86 hosts align 128-bit integers to 8 bytes, the device to 16
+    wide(x) = (@hostcall async=true identity((Int64(1), Int128(x))); nothing)
+    if Base.datatype_alignment(Int128) != 16
+        @test_throws "only supported on Julia 1.12" @cuda launch=false wide(1)
+    else
+        @test @cuda(launch=false, wide(1)) isa CUDACore.HostKernel
+    end
+end
+
 @testset "memory model" begin
     # mailbox accesses are system-scope, with fences and sleeps where available
     function probe(client, out)
@@ -36,14 +46,14 @@ end
         return
     end
     tt = Tuple{CUDACore.HostcallClient, CuDeviceVector{UInt64,1}}
-    modern = sprint(io -> CUDA.code_ptx(io, probe, tt; arch=sm"70"))
+    modern = sprint(io -> CUDA.code_ptx(io, probe, tt; arch=sm"70", codegen=:nvptx))
     @test occursin("ld.relaxed.sys.global.u32", modern)
     @test occursin("st.relaxed.sys.global.u32", modern)
     @test occursin("st.release.sys.global.u32", modern)     # the doorbell
     @test occursin("fence.acq_rel.sys", modern)
     @test occursin("nanosleep", modern)
 
-    legacy = sprint(io -> CUDA.code_ptx(io, probe, tt; arch=sm"60"))
+    legacy = sprint(io -> CUDA.code_ptx(io, probe, tt; arch=sm"60", codegen=:nvptx))
     @test occursin("ld.volatile.global.u32", legacy)
     @test occursin("st.volatile.global.u32", legacy)
     @test occursin("membar.sys", legacy)

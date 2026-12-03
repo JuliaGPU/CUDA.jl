@@ -17,11 +17,15 @@ mutable struct CuFunction
     Base.@atomic max_threads::Int    # 0 until queried
     Base.@atomic launch_config::Any  # `nothing` or a `CachedLaunchConfiguration`
 
+    # whether the function calls host functions, so that launching it wakes up the hostcall
+    # server (set when linking, see `hostcall_link!`)
+    hostcall::Bool
+
     "Get a handle to a kernel function in a CUDA module."
     function CuFunction(mod::CuModule, name::String)
         handle_ref = Ref{CUfunction}()
         cuModuleGetFunction(handle_ref, mod, name)
-        new(handle_ref[], mod, 0, nothing)
+        new(handle_ref[], mod, 0, nothing, false)
     end
 end
 

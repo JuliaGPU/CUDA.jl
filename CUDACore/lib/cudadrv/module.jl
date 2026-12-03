@@ -19,7 +19,7 @@ function checked_cuModuleLoadDataEx(_module, image, numOptions, options, optionV
     #      waiting for the GPU could deadlock if a kernel depends on the capturing task.
     #      (not checking the task's stream, as a task that only loads code shouldn't need
     #      one: creating it can wait for running kernels too)
-    releasing(device_synchronize; blocking=true)
+    releasing(wait_for_device; blocking=true)
 
     # FIXME: maybe all CUDA API calls need to run under retry_reclaim?
     #        that would require a redesign of the memory pool,

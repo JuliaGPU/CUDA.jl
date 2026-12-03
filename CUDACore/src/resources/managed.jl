@@ -116,7 +116,7 @@ function synchronize(managed::Managed)
     context!(managed.stream_ctx) do
       if on_per_thread_stream(managed.stream)
         # that one is specific to the thread that used it, which isn't known
-        device_synchronize()
+        wait_for_device()
       else
         event = pending_work(managed)
         event === nothing || synchronize(event)

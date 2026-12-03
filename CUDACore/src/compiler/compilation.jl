@@ -219,13 +219,16 @@ mutable struct CUDACompilerResults
     exception_sites::Vector{GPUCompiler.ExceptionSite}
     # which arguments the kernel takes as a pointer to a copy in device memory
     param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan}
+    # the host functions the kernel calls (as `hostcall` registry keys), or `nothing` if it
+    # doesn't make hostcalls
+    hostcall_targets::Union{Nothing,Vector{Type}}
 
     # session-local kernel handles and their state, linear-scanned by context; usually holds
     # a single entry
     kernels::Vector{Tuple{CuContext,CuFunction,KernelState}}
 
     CUDACompilerResults() = new(nothing, nothing, GPUCompiler.Relocations(),
-                                GPUCompiler.ExceptionSite[], nothing,
+                                GPUCompiler.ExceptionSite[], nothing, nothing,
                                 Tuple{CuContext,CuFunction,KernelState}[])
 end
 
@@ -453,14 +456,16 @@ device_compatible_layout(@nospecialize(T)) =
 function compile(@nospecialize(job::CompilerJob))
     ptx = emit_ptx(job)
     image = assemble(job, ptx.asm, ptx.needs_cudadevrt)
-    return (; image, ptx.entry, ptx.relocations, ptx.exception_sites, ptx.param_spill)
+    return (; image, ptx.entry, ptx.relocations, ptx.exception_sites, ptx.param_spill,
+             ptx.hostcall_targets)
 end
 
 const PTXResult = @NamedTuple{asm::String, entry::String,
                               relocations::GPUCompiler.Relocations,
                               exception_sites::Vector{GPUCompiler.ExceptionSite},
                               param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan},
-                              needs_cudadevrt::Bool}
+                              needs_cudadevrt::Bool,
+                              hostcall_targets::Union{Nothing,Vector{Type}}}
 
 # check that the kernel can be launched, and lower it to PTX
 function emit_ptx(@nospecialize(job::CompilerJob))
@@ -481,7 +486,8 @@ function emit_ptx(@nospecialize(job::CompilerJob))
         needs_cudadevrt = !isempty(setdiff(map(f -> f.name, undefined_fs), intrinsic_fns))
 
         PTXResult((asm, meta.entry.name, meta.relocations, meta.exception_sites,
-                   meta.param_spill, needs_cudadevrt))
+                   meta.param_spill, needs_cudadevrt,
+                   find_hostcall_targets(meta.compiled)))
     end
     try
         # (calls in another world aren't inferred)
@@ -492,6 +498,31 @@ function emit_ptx(@nospecialize(job::CompilerJob))
         err isa GPUCompiler.ParamBudgetError || rethrow()
         throw_param_budget_error(job, err)
     end
+end
+
+# the host functions a kernel calls: `hostcall_impl` is specialized on the registry key of
+# every call site, and `compiled` lists everything that was generated for the kernel,
+# including the kernels it launches with dynamic parallelism
+function find_hostcall_targets(compiled)
+    targets = nothing
+    for mi in keys(compiled)
+        mi = mi::Core.MethodInstance
+        mi.def isa Method && mi.def.module === CUDACore && mi.def.name === :hostcall_impl ||
+            continue
+        targets === nothing && (targets = Type[])
+        # (on Julia 1.14, a type argument is `Core.TypeEgal{K} <: Type{K}`)
+        T = mi.specTypes.parameters[2]
+        Base.isType(T) || error("Unexpected hostcall specialization $(mi.specTypes)")
+        K = @static isdefined(Base, :type_parameter) ? Base.type_parameter(T) :
+                                                      T.parameters[1]
+        # values are copied between host and device in their layout
+        F, RT, AT = K.parameters
+        if !device_compatible_layout(AT) || !device_compatible_layout(RT)
+            error("Hostcall to $F with arguments of type $AT, returning $RT, involves 128-bit integers. This is only supported on Julia 1.12 or later.")
+        end
+        push!(targets, K)
+    end
+    return targets
 end
 
 function check_argument_layout(@nospecialize(job::CompilerJob))
@@ -739,6 +770,7 @@ end
         plan = ptx.param_spill
         res.param_spill = plan === nothing || isempty(plan.spilled) ? nothing : plan
         res.param_spill === nothing || log_param_spill(job, res.param_spill)
+        res.hostcall_targets = ptx.hostcall_targets
         res.image = image
         return res
     finally
