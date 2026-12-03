@@ -31,6 +31,7 @@ clocks, latency_results, results, integration_results = CUPTI.lock_clocks() do
 
     include("cuda.jl")
     include("kernel.jl")
+    include("hostcall.jl")
     include("array.jl")
 
     @info "Preparing main benchmarks"

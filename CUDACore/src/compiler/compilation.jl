@@ -187,13 +187,16 @@ mutable struct CUDACompilerResults
     entry::Union{Nothing,String}
     relocations::GPUCompiler.Relocations
     exception_sites::Vector{GPUCompiler.ExceptionSite}
+    # the host functions the kernel calls (as `hostcall` registry keys), or `nothing` if it
+    # doesn't make hostcalls
+    hostcall_targets::Union{Nothing,Vector{Type}}
 
     # session-local kernel handles and their state, linear-scanned by context; usually holds
     # a single entry
     kernels::Vector{Tuple{CuContext,CuFunction,KernelState}}
 
     CUDACompilerResults() = new(nothing, nothing, GPUCompiler.Relocations(),
-                                GPUCompiler.ExceptionSite[],
+                                GPUCompiler.ExceptionSite[], nothing,
                                 Tuple{CuContext,CuFunction,KernelState}[])
 end
 
@@ -403,7 +406,7 @@ device_compatible_layout(@nospecialize(T)) =
 function compile(@nospecialize(job::CompilerJob))
     ptx = emit_ptx(job)
     image = assemble(job, ptx.asm, ptx.needs_cudadevrt)
-    return (; image, ptx.entry, ptx.relocations, ptx.exception_sites)
+    return (; image, ptx.entry, ptx.relocations, ptx.exception_sites, ptx.hostcall_targets)
 end
 
 # check that the kernel can be launched, and lower it to PTX
@@ -427,9 +430,34 @@ function emit_ptx(@nospecialize(job::CompilerJob))
         needs_cudadevrt = !isempty(setdiff(map(f -> f.name, undefined_fs), intrinsic_fns))
 
         (; asm, entry=meta.entry.name, meta.relocations, meta.exception_sites,
-           needs_cudadevrt)
+           needs_cudadevrt, hostcall_targets=find_hostcall_targets(meta.compiled))
     end
     return invoke_frozen(GPUCompiler.compile, inspect, :asm, job)
+end
+
+# the host functions a kernel calls: `hostcall_impl` is specialized on the registry key of
+# every call site, and `compiled` lists everything that was generated for the kernel,
+# including the kernels it launches with dynamic parallelism
+function find_hostcall_targets(compiled)
+    targets = nothing
+    for mi in keys(compiled)
+        mi = mi::Core.MethodInstance
+        mi.def isa Method && mi.def.module === CUDACore && mi.def.name === :hostcall_impl ||
+            continue
+        targets === nothing && (targets = Type[])
+        # (on Julia 1.14, a type argument is `Core.TypeEgal{K} <: Type{K}`)
+        T = mi.specTypes.parameters[2]
+        Base.isType(T) || continue
+        K = @static isdefined(Base, :type_parameter) ? Base.type_parameter(T) :
+                                                      T.parameters[1]
+        # values are copied between host and device in their layout
+        F, RT, AT = K.parameters
+        if !device_compatible_layout(AT) || !device_compatible_layout(RT)
+            error("Hostcall to $F with arguments of type $AT, returning $RT, involves 128-bit integers. This is only supported on Julia 1.12 or later.")
+        end
+        push!(targets, K)
+    end
+    return targets
 end
 
 function check_parameter_memory(@nospecialize(job::CompilerJob))
@@ -687,6 +715,7 @@ end
         res.entry = ptx.entry
         res.relocations = ptx.relocations
         res.exception_sites = ptx.exception_sites
+        res.hostcall_targets = ptx.hostcall_targets
         res.image = image
         return res
     finally

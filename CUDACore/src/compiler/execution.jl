@@ -942,7 +942,9 @@ function cufunction_link(source::Core.MethodInstance; kwargs...)
         fun = link_kernel(res.image::Vector{UInt8}, res.entry::String, res.relocations)
         record_link!()
         exception_info, exception_sites = create_exceptions!(fun.mod, res.exception_sites)
-        state = KernelState(exception_info, null_hostcall_client, exception_sites, UInt32(0))
+        hostcall = res.hostcall_targets === nothing ? null_hostcall_client :
+                                                      hostcall_link!(fun, res.hostcall_targets)
+        state = KernelState(exception_info, hostcall, exception_sites, UInt32(0))
         # don't cache session-local handles while generating output: the results struct
         # is serialized into the package image along with its CodeInstance, and the
         # handles would come back dangling.
