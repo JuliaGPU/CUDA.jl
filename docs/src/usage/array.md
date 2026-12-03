@@ -300,7 +300,7 @@ julia> a = Random.rand(cuRAND.library_rng(), Float32, 1)
 
 julia> a = Random.rand!(cuRAND.gpuarrays_rng(), a)
 1-element CuArray{Float32, 1, CUDACore.DeviceMemory}:
- 0.9722412
+ 0.97224116
 ```
 
 cuRAND also supports generating lognormal and Poisson-distributed numbers:
