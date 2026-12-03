@@ -756,7 +756,7 @@ end
 
     # add the kernel state, passing an instance with a unique seed
     pushfirst!(call_t, KernelState)
-    pushfirst!(call_args, :(KernelState(kernel.state.exception_info,
+    pushfirst!(call_args, :(KernelState(kernel.state.exception_info, kernel.state.hostcall,
                                         kernel.state.exception_sites, make_seed(kernel))))
 
     # finalize types
@@ -942,7 +942,7 @@ function cufunction_link(source::Core.MethodInstance; kwargs...)
         fun = link_kernel(res.image::Vector{UInt8}, res.entry::String, res.relocations)
         record_link!()
         exception_info, exception_sites = create_exceptions!(fun.mod, res.exception_sites)
-        state = KernelState(exception_info, exception_sites, UInt32(0))
+        state = KernelState(exception_info, null_hostcall_client, exception_sites, UInt32(0))
         # don't cache session-local handles while generating output: the results struct
         # is serialized into the package image along with its CodeInstance, and the
         # handles would come back dangling.
