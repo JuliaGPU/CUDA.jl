@@ -370,6 +370,7 @@ function __init__()
     CUDACore.register_reclaimable!(state_cache)
     CUDACore.register_reclaimable!(xt_state_cache)
 
+    status_api[] = version() >= v"11.6.1"
     _initialized[] = true
 end
 

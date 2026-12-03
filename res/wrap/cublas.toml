@@ -25,6 +25,12 @@ needs_context = false
 [api.cublasGetProperty]
 needs_context = false
 
+[api.cublasGetStatusName]
+needs_context = false
+
+[api.cublasGetStatusString]
+needs_context = false
+
 [api.cublasGetCudartVersion]
 needs_context = false
 
