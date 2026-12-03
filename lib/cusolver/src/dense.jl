@@ -5,6 +5,37 @@ using LinearAlgebra.LAPACK: chkargsok, chklapackerror, chktrans, chkside, chkdia
 
 using cuBLAS: unsafe_batch
 
+# default of the wrappers' `check` keyword
+const check_info_scope = ScopedValues.ScopedValue(true)
+
+"""
+    check_info!(f, enabled::Bool)
+
+Run `f` with the wrappers' check of the `info` value enabled or disabled.
+
+After a call, most wrappers copy the `info` value that cuSOLVER wrote to GPU memory back to
+the host, and throw if it reports an invalid argument or, for some routines, a failure to
+converge. That copy waits for all work queued on the stream. Code that queues many solver
+calls can skip it with `check_info!(false) do ... end`, which sets the default of the
+wrappers' `check` keyword, so it also covers `LinearAlgebra` functions like `qr` that call
+the wrappers. A call that passes `check` explicitly is not affected.
+
+Without the check, a failure that cuSOLVER reports through `info` goes unreported, and the
+outputs may be invalid. Arguments are still validated before the call. Wrappers that return `info` to the
+caller, like [`potrf!`](@ref) and [`getrf!`](@ref), always read it. Some routines, among
+which [`gesvd!`](@ref), [`gesvdj!`](@ref) and [`syevd!`](@ref), wait for queued work inside
+cuSOLVER, so they wait with or without the check.
+
+The setting applies to the tasks that `f` runs and spawns, but not to tasks that were
+started outside of it.
+
+!!! note
+
+    On Julia 1.10, `Logging.with_logger` hides the setting from the code it runs.
+    Use `ScopedValues.with_logger` instead.
+"""
+check_info!(f::Function, enabled::Bool) = ScopedValues.with(f, check_info_scope => enabled)
+
 function cusolverDnCreate()
   handle_ref = Ref{cusolverDnHandle_t}()
   cusolverDnCreate(handle_ref)
@@ -52,7 +83,8 @@ for (fname,elty) in ((:cusolverDnSpotrs, :Float32),
     @eval begin
         function legacy_potrs!(uplo::Char,
                                A::StridedCuMatrix{$elty},
-                               B::StridedCuVecOrMat{$elty})
+                               B::StridedCuVecOrMat{$elty};
+                               check::Bool=check_info_scope[])
             chkuplo(uplo)
             n = checksquare(A)
             if size(B, 1) != n
@@ -65,8 +97,10 @@ for (fname,elty) in ((:cusolverDnSpotrs, :Float32),
 
             $fname(dh, uplo, n, nrhs, A, lda, B, ldb, dh.info)
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             B
         end
@@ -79,7 +113,8 @@ for (bname, fname,elty) in ((:cusolverDnSpotri_bufferSize, :cusolverDnSpotri, :F
                             (:cusolverDnZpotri_bufferSize, :cusolverDnZpotri, :ComplexF64))
     @eval begin
         function potri!(uplo::Char,
-                        A::StridedCuMatrix{$elty})
+                        A::StridedCuMatrix{$elty};
+                        check::Bool=check_info_scope[])
             chkuplo(uplo)
             n = checksquare(A)
             lda = max(1, stride(A, 2))
@@ -96,8 +131,10 @@ for (bname, fname,elty) in ((:cusolverDnSpotri_bufferSize, :cusolverDnSpotri, :F
                        buffer, sizeof(buffer) ÷ sizeof($elty), dh.info)
             end
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             A
         end
@@ -145,7 +182,8 @@ for (bname, fname,elty) in ((:cusolverDnSgeqrf_bufferSize, :cusolverDnSgeqrf, :F
                             (:cusolverDnCgeqrf_bufferSize, :cusolverDnCgeqrf, :ComplexF32),
                             (:cusolverDnZgeqrf_bufferSize, :cusolverDnZgeqrf, :ComplexF64))
     @eval begin
-        function legacy_geqrf!(A::StridedCuMatrix{$elty}, tau::CuVector{$elty})
+        function legacy_geqrf!(A::StridedCuMatrix{$elty}, tau::CuVector{$elty};
+                               check::Bool=check_info_scope[])
             m, n = size(A)
             lda  = max(1, stride(A, 2))
             dh = dense_handle()
@@ -161,8 +199,10 @@ for (bname, fname,elty) in ((:cusolverDnSgeqrf_bufferSize, :cusolverDnSgeqrf, :F
                        buffer, sizeof(buffer) ÷ sizeof($elty), dh.info)
             end
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             A, tau
         end
@@ -247,7 +287,8 @@ for (fname,elty) in ((:cusolverDnSgetrs, :Float32),
         function getrs!(trans::Char,
                         A::StridedCuMatrix{$elty},
                         ipiv::CuVector{Cint},
-                        B::StridedCuVecOrMat{$elty})
+                        B::StridedCuVecOrMat{$elty};
+                        check::Bool=check_info_scope[])
 
             # Support transa = 'C' for real matrices
             trans = $elty <: Real && trans == 'C' ? 'T' : trans
@@ -267,8 +308,10 @@ for (fname,elty) in ((:cusolverDnSgetrs, :Float32),
 
             $fname(dh, trans, n, nrhs, A, lda, ipiv, B, ldb, dh.info)
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             B
         end
@@ -472,7 +515,8 @@ for (bname, fname, elty) in ((:cusolverDnSormqr_bufferSize, :cusolverDnSormqr, :
                         A::StridedCuMatrix{$elty},
                         tau::CuVector{$elty},
                         C::StridedCuVecOrMat{$elty};
-                        blocksize::Union{Nothing,Integer}=nothing)
+                        blocksize::Union{Nothing,Integer}=nothing,
+                        check::Bool=check_info_scope[])
 
             # Support transa = 'C' for real matrices
             trans = $elty <: Real && trans == 'C' ? 'T' : trans
@@ -523,8 +567,10 @@ for (bname, fname, elty) in ((:cusolverDnSormqr_bufferSize, :cusolverDnSormqr, :
                        buffer, sizeof(buffer) ÷ sizeof($elty), dh.info)
             end
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             C
         end
@@ -538,7 +584,8 @@ for (bname, fname, elty) in ((:cusolverDnSorgqr_bufferSize, :cusolverDnSorgqr, :
                              (:cusolverDnZungqr_bufferSize, :cusolverDnZungqr, :ComplexF64))
     @eval begin
         function orgqr!(A::StridedCuMatrix{$elty}, tau::CuVector{$elty};
-                        blocksize::Union{Nothing,Integer}=nothing)
+                        blocksize::Union{Nothing,Integer}=nothing,
+                        check::Bool=check_info_scope[])
             m = size(A , 1)
             n = min(m, size(A, 2))
             lda = max(1, stride(A, 2))
@@ -571,8 +618,10 @@ for (bname, fname, elty) in ((:cusolverDnSorgqr_bufferSize, :cusolverDnSorgqr, :
                            buffer, sizeof(buffer) ÷ sizeof($elty), dh.info)
                 end
 
-                info = @allowscalar dh.info[1]
-                chkargsok(BlasInt(info))
+                if check
+                    info = @allowscalar dh.info[1]
+                    chkargsok(BlasInt(info))
+                end
             end
 
             if n < size(A, 2)
@@ -590,7 +639,7 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgebrd_bufferSize, :cusolverDnSg
                                     (:cusolverDnCgebrd_bufferSize, :cusolverDnCgebrd, :ComplexF32, :Float32),
                                     (:cusolverDnZgebrd_bufferSize, :cusolverDnZgebrd, :ComplexF64, :Float64))
     @eval begin
-        function gebrd!(A::StridedCuMatrix{$elty})
+        function gebrd!(A::StridedCuMatrix{$elty}; check::Bool=check_info_scope[])
             m, n = size(A)
             lda  = max(1, stride(A, 2))
             dh = dense_handle()
@@ -612,8 +661,10 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgebrd_bufferSize, :cusolverDnSg
                        buffer, sizeof(buffer) ÷ sizeof($elty), dh.info)
             end
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             A, D, E, TAUQ, TAUP
         end
@@ -627,7 +678,8 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvd_bufferSize, :cusolverDnSg
     @eval begin
         function legacy_gesvd!(jobu::Char,
                                jobvt::Char,
-                               A::StridedCuMatrix{$elty})
+                               A::StridedCuMatrix{$elty};
+                               check::Bool=check_info_scope[])
             m, n = size(A)
             (m < n) && throw(ArgumentError("CUSOLVER's gesvd requires m ≥ n"))
             k = min(m, n)
@@ -669,8 +721,10 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvd_bufferSize, :cusolverDnSg
             end
             unsafe_free!(rwork)
 
-            info = @allowscalar dh.info[1]
-            chklapackerror(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chklapackerror(BlasInt(info))
+            end
 
             return U, S, Vt
         end
@@ -721,7 +775,8 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdj_bufferSize, :cusolverDnS
                          econ::Bool,
                          A::StridedCuMatrix{$elty};
                          tol::Real=gesvdj_tol(A),
-                         max_sweeps::Int=100)
+                         max_sweeps::Int=100,
+                         check::Bool=check_info_scope[])
             m,n     = size(A)
             lda     = max(1, stride(A, 2))
             gesvdj_fits(jobz, econ, A) ||
@@ -764,8 +819,10 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdj_bufferSize, :cusolverDnS
                            buffer, sizeof(buffer) ÷ sizeof($elty), dh.info, params[])
                 end
 
-                info = @allowscalar dh.info[1]
-                chklapackerror(BlasInt(info))
+                if check
+                    info = @allowscalar dh.info[1]
+                    chklapackerror(BlasInt(info))
+                end
             finally
                 cusolverDnDestroyGesvdjInfo(params[])
             end
@@ -783,7 +840,8 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdjBatched_bufferSize, :cuso
         function gesvdjBatched!(jobz::Char,
                                 A::StridedCuArray{$elty,3};
                          tol::Real=gesvdj_tol(A),
-                         max_sweeps::Int=100)
+                         max_sweeps::Int=100,
+                         check::Bool=check_info_scope[])
             m, n, batchSize = size(A)
             if m > 32 || n > 32
                 throw(ArgumentError("CUSOLVER's gesvdjBatched currently requires m <=32 and n <= 32"))
@@ -822,9 +880,11 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdjBatched_bufferSize, :cuso
 
                 # cuSOLVER documents info[i] = min(m, n) + 1 for a matrix that did not
                 # converge, although the versions we tested never set it
-                info = @allowscalar collect(dh.info)
-                for i = 1:batchSize
-                    chklapackerror(BlasInt(info[i]))
+                if check
+                    info = @allowscalar collect(dh.info)
+                    for i = 1:batchSize
+                        chklapackerror(BlasInt(info[i]))
+                    end
                 end
             finally
                 cusolverDnDestroyGesvdjInfo(params[])
@@ -842,7 +902,8 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdaStridedBatched_bufferSize
     @eval begin
         function gesvdaStridedBatched!(jobz::Char,
                                        A::StridedCuArray{$elty,3};
-                         rank::Int=min(size(A,1), size(A,2)))
+                         rank::Int=min(size(A,1), size(A,2)),
+                         check::Bool=check_info_scope[])
             m, n, batchSize = size(A)
             if m < n
                 throw(ArgumentError("CUSOLVER's gesvda currently requires m >= n"))
@@ -885,10 +946,12 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdaStridedBatched_bufferSize
             # computing singular vectors of a matrix whose rank is below `rank` fails,
             # returning NaN columns. without vectors, a positive info is no failure:
             # cuSOLVER 11.7.3 to 12.2 report the same matrices, with correct values.
-            check = jobz == 'V' ? chklapackerror : chkargsok
-            info = @allowscalar collect(dh.info)
-            for i = 1:batchSize
-                check(BlasInt(info[i]))
+            if check
+                chk = jobz == 'V' ? chklapackerror : chkargsok
+                info = @allowscalar collect(dh.info)
+                for i = 1:batchSize
+                    chk(BlasInt(info[i]))
+                end
             end
 
             U, S, V
@@ -903,7 +966,8 @@ for (bname, fname, elty, relty) in ((:cusolverDnSsyevd_bufferSize, :cusolverDnSs
     @eval begin
         function legacy_syevd!(jobz::Char,
                         uplo::Char,
-                        A::StridedCuMatrix{$elty})
+                        A::StridedCuMatrix{$elty};
+                        check::Bool=check_info_scope[])
             chkuplo(uplo)
             n   = checksquare(A)
             lda = max(1, stride(A, 2))
@@ -921,8 +985,10 @@ for (bname, fname, elty, relty) in ((:cusolverDnSsyevd_bufferSize, :cusolverDnSs
                        buffer, sizeof(buffer) ÷ sizeof($elty), dh.info)
             end
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             if jobz == 'N'
                 return W
@@ -942,7 +1008,8 @@ for (jname, bname, fname, elty, relty) in ((:sygvd!, :cusolverDnSsygvd_bufferSiz
                         jobz::Char,
                         uplo::Char,
                         A::StridedCuMatrix{$elty},
-                        B::StridedCuMatrix{$elty})
+                        B::StridedCuMatrix{$elty};
+                        check::Bool=check_info_scope[])
             chkuplo(uplo)
             nA, nB  = checksquare(A, B)
             if nB != nA
@@ -965,8 +1032,10 @@ for (jname, bname, fname, elty, relty) in ((:sygvd!, :cusolverDnSsygvd_bufferSiz
                        buffer, sizeof(buffer) ÷ sizeof($elty), dh.info)
             end
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             if jobz == 'N'
                 return W
@@ -988,7 +1057,8 @@ for (jname, bname, fname, elty, relty) in ((:sygvj!, :cusolverDnSsygvj_bufferSiz
                         A::StridedCuMatrix{$elty},
                         B::StridedCuMatrix{$elty};
                         tol::$relty=eps($relty),
-                        max_sweeps::Int=100)
+                        max_sweeps::Int=100,
+                        check::Bool=check_info_scope[])
             chkuplo(uplo)
             nA, nB  = checksquare(A, B)
             if nB != nA
@@ -1016,8 +1086,10 @@ for (jname, bname, fname, elty, relty) in ((:sygvj!, :cusolverDnSsygvj_bufferSiz
                        buffer, sizeof(buffer) ÷ sizeof($elty), dh.info, params[])
             end
 
-            info = @allowscalar dh.info[1]
-            chkargsok(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chkargsok(BlasInt(info))
+            end
 
             cusolverDnDestroySyevjInfo(params[])
 
@@ -1039,7 +1111,8 @@ for (jname, bname, fname, elty, relty) in ((:syevjBatched!, :cusolverDnSsyevjBat
                         uplo::Char,
                         A::StridedCuArray{$elty};
                         tol::$relty=eps($relty),
-                        max_sweeps::Int=100)
+                        max_sweeps::Int=100,
+                        check::Bool=check_info_scope[])
 
             # Set up information for the solver arguments
             chkuplo(uplo)
@@ -1071,11 +1144,13 @@ for (jname, bname, fname, elty, relty) in ((:syevjBatched!, :cusolverDnSsyevjBat
             end
 
             # Copy the solver info and delete the device memory
-            info = @allowscalar collect(dh.info)
+            if check
+                info = @allowscalar collect(dh.info)
 
-            # Double check the solver's exit status
-            for i = 1:batchSize
-                chkargsok(BlasInt(info[i]))
+                # Double check the solver's exit status
+                for i = 1:batchSize
+                    chkargsok(BlasInt(info[i]))
+                end
             end
 
             cusolverDnDestroySyevjInfo(params[])
@@ -1097,7 +1172,8 @@ for (fname, elty) in ((:cusolverDnSpotrsBatched, :Float32),
     @eval begin
         function potrsBatched!(uplo::Char,
                                A::Vector{<:StridedCuMatrix{$elty}},
-                               B::Vector{<:StridedCuVecOrMat{$elty}})
+                               B::Vector{<:StridedCuVecOrMat{$elty}};
+                               check::Bool=check_info_scope[])
             if length(A) != length(B)
                 throw(DimensionMismatch(""))
             end
@@ -1125,8 +1201,10 @@ for (fname, elty) in ((:cusolverDnSpotrsBatched, :Float32),
             $fname(dh, uplo, n, nrhs, Aptrs, lda, Bptrs, ldb, dh.info, batchSize)
 
             # Copy the solver info and delete the device memory
-            info = @allowscalar dh.info[1]
-            chklapackerror(BlasInt(info))
+            if check
+                info = @allowscalar dh.info[1]
+                chklapackerror(BlasInt(info))
+            end
 
             return B
         end
@@ -1173,7 +1251,8 @@ end
 # gesv
 function gesv!(X::CuVecOrMat{T}, A::CuMatrix{T}, B::CuVecOrMat{T}; fallback::Bool=true,
                residual_history::Bool=false, irs_precision::String="AUTO", refinement_solver::String="CLASSICAL",
-               maxiters::Int=0, maxiters_inner::Int=0, tol::Float64=0.0, tol_inner=Float64=0.0) where T <: BlasFloat
+               maxiters::Int=0, maxiters_inner::Int=0, tol::Float64=0.0, tol_inner=Float64=0.0,
+               check::Bool=check_info_scope[]) where T <: BlasFloat
 
     params = CuSolverIRSParameters()
     info = CuSolverIRSInformation()
@@ -1218,8 +1297,10 @@ function gesv!(X::CuVecOrMat{T}, A::CuMatrix{T}, B::CuVecOrMat{T}; fallback::Boo
     end
 
     # Copy the solver flag and delete the device memory
-    flag = @allowscalar dh.info[1]
-    chklapackerror(flag |> BlasInt)
+    if check
+        flag = @allowscalar dh.info[1]
+        chklapackerror(flag |> BlasInt)
+    end
 
     return X, info
 end
@@ -1227,7 +1308,8 @@ end
 # gels
 function gels!(X::CuVecOrMat{T}, A::CuMatrix{T}, B::CuVecOrMat{T}; fallback::Bool=true,
                residual_history::Bool=false, irs_precision::String="AUTO", refinement_solver::String="CLASSICAL",
-               maxiters::Int=0, maxiters_inner::Int=0, tol::Float64=0.0, tol_inner=Float64=0.0) where T <: BlasFloat
+               maxiters::Int=0, maxiters_inner::Int=0, tol::Float64=0.0, tol_inner=Float64=0.0,
+               check::Bool=check_info_scope[]) where T <: BlasFloat
 
     params = CuSolverIRSParameters()
     info = CuSolverIRSInformation()
@@ -1272,8 +1354,10 @@ function gels!(X::CuVecOrMat{T}, A::CuMatrix{T}, B::CuVecOrMat{T}; fallback::Boo
     end
 
     # Copy the solver flag and delete the device memory
-    flag = @allowscalar dh.info[1]
-    chklapackerror(flag |> BlasInt)
+    if check
+        flag = @allowscalar dh.info[1]
+        chklapackerror(flag |> BlasInt)
+    end
 
     return X, info
 end
@@ -1285,7 +1369,7 @@ end
         sygvd!, sygvj!, syevjBatched!, potrfBatched!, potrsBatched!
 
 """
-    potri!(uplo, A) -> A
+    potri!(uplo, A; check=true) -> A
 
 Invert the Hermitian positive definite matrix whose Cholesky factorization
 [`potrf!`](@ref) stored in `A`, in place, in the triangle selected by `uplo`.
@@ -1309,7 +1393,7 @@ Wraps `cusolverDn<t>sytrf`.
 sytrf!
 
 """
-    ormqr!(side, trans, A, tau, C) -> C
+    ormqr!(side, trans, A, tau, C; check=true) -> C
 
 Multiply `C` in place by `Q`, `Qᵀ` or `Qᴴ` (`trans` is `'N'`, `'T'` or `'C'`; `'T'` only
 for real matrices), from the left
@@ -1321,7 +1405,7 @@ Wraps `cusolverDn<t>ormqr` (`unmqr` for complex matrices).
 ormqr!
 
 """
-    orgqr!(A, tau) -> A
+    orgqr!(A, tau; check=true) -> A
 
 Overwrite `A` with the first `size(A, 2)` columns of the `Q` that [`geqrf!`](@ref) stored
 in `A` and `tau`.
@@ -1331,7 +1415,7 @@ Wraps `cusolverDn<t>orgqr` (`ungqr` for complex matrices).
 orgqr!
 
 """
-    gebrd!(A) -> A, D, E, tauq, taup
+    gebrd!(A; check=true) -> A, D, E, tauq, taup
 
 Reduce `A` to bidiagonal form `B = Qᴴ A P` in place. The diagonal and off-diagonal of `B`
 are returned in `D` and `E`; `Q` and `P` are stored in `A` as Householder reflectors with
@@ -1342,7 +1426,7 @@ Wraps `cusolverDn<t>gebrd`.
 gebrd!
 
 """
-    gesvdj!(jobz, econ, A; tol=2*sqrt(max(size(A)...))*eps(real(eltype(A))), max_sweeps=100) -> U, S, V
+    gesvdj!(jobz, econ, A; tol=2*sqrt(max(size(A)...))*eps(real(eltype(A))), max_sweeps=100, check=true) -> U, S, V
 
 Compute the singular value decomposition `A = U * Diagonal(S) * V'` with the Jacobi
 method, to tolerance `tol` in at most `max_sweeps` sweeps. With `jobz = 'N'` only `S` is
@@ -1360,7 +1444,7 @@ Wraps `cusolverDn<t>gesvdj`.
 gesvdj!
 
 """
-    gesvdjBatched!(jobz, A; tol=2*sqrt(max(size(A, 1), size(A, 2)))*eps(real(eltype(A))), max_sweeps=100) -> U, S, V
+    gesvdjBatched!(jobz, A; tol=2*sqrt(max(size(A, 1), size(A, 2)))*eps(real(eltype(A))), max_sweeps=100, check=true) -> U, S, V
 
 Compute the singular value decomposition of each matrix `A[:, :, i]` of a 3-D array, as
 [`gesvdj!`](@ref) does. The matrices can be at most 32×32. `U`, `S` and `V` are 3-D and
@@ -1371,7 +1455,7 @@ Wraps `cusolverDn<t>gesvdjBatched`.
 gesvdjBatched!
 
 """
-    gesvdaStridedBatched!(jobz, A; rank=min(size(A, 1), size(A, 2))) -> U, S, V
+    gesvdaStridedBatched!(jobz, A; rank=min(size(A, 1), size(A, 2)), check=true) -> U, S, V
 
 Approximate the `rank` largest singular values and corresponding singular vectors of each
 `m×n` matrix `A[:, :, i]` of a 3-D array, with `m ≥ n`. `U` is `m×rank×batch`, `S` is
@@ -1385,8 +1469,8 @@ Wraps `cusolverDn<t>gesvdaStridedBatched`.
 gesvdaStridedBatched!
 
 """
-    sygvd!(itype, jobz, uplo, A, B) -> W            # jobz = 'N'
-    sygvd!(itype, jobz, uplo, A, B) -> W, A, B      # jobz = 'V'
+    sygvd!(itype, jobz, uplo, A, B; check=true) -> W            # jobz = 'N'
+    sygvd!(itype, jobz, uplo, A, B; check=true) -> W, A, B      # jobz = 'V'
 
 Solve a generalized symmetric-definite eigenproblem. It is `A x = λ B x` for `itype = 1`,
 `A B x = λ x` for `itype = 2` and `B A x = λ x` for `itype = 3`, where `A` is symmetric or
@@ -1398,7 +1482,7 @@ Wraps `cusolverDn<t>sygvd` (`hegvd` for complex matrices).
 sygvd!
 
 """
-    sygvj!(itype, jobz, uplo, A, B; tol=eps(real(eltype(A))), max_sweeps=100) -> W[, A, B]
+    sygvj!(itype, jobz, uplo, A, B; tol=eps(real(eltype(A))), max_sweeps=100, check=true) -> W[, A, B]
 
 Like [`sygvd!`](@ref), but with the Jacobi method.
 
@@ -1407,8 +1491,8 @@ Wraps `cusolverDn<t>sygvj` (`hegvj` for complex matrices).
 sygvj!
 
 """
-    syevjBatched!(jobz, uplo, A; tol=eps(real(eltype(A))), max_sweeps=100) -> W         # jobz = 'N'
-    syevjBatched!(jobz, uplo, A; tol=eps(real(eltype(A))), max_sweeps=100) -> W, A      # jobz = 'V'
+    syevjBatched!(jobz, uplo, A; tol=eps(real(eltype(A))), max_sweeps=100, check=true) -> W         # jobz = 'N'
+    syevjBatched!(jobz, uplo, A; tol=eps(real(eltype(A))), max_sweeps=100, check=true) -> W, A      # jobz = 'V'
 
 Compute the eigenvalues, and with `jobz = 'V'` the eigenvectors, of each symmetric or
 Hermitian matrix `A[:, :, i]` of a 3-D array with the Jacobi method. The matrices can be at
@@ -1430,7 +1514,7 @@ Wraps `cusolverDn<t>potrfBatched`.
 potrfBatched!
 
 """
-    potrsBatched!(uplo, A::Vector{<:CuMatrix}, B::Vector{<:CuVecOrMat}) -> B
+    potrsBatched!(uplo, A::Vector{<:CuMatrix}, B::Vector{<:CuVecOrMat}; check=true) -> B
 
 Solve `A[i] X = B[i]` in place in each `B[i]`, using the Cholesky factorizations computed by
 [`potrfBatched!`](@ref). Each `B[i]` can have only one column.

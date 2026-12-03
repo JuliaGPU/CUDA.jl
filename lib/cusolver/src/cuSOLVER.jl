@@ -16,6 +16,8 @@ using CEnum: @cenum
 using LinearAlgebra
 using LinearAlgebra: BlasFloat, Factorization
 
+import ScopedValues
+
 if CUDACore.local_toolkit
     using CUDA_Runtime_Discovery
 else
@@ -23,7 +25,8 @@ else
 end
 
 
-@public functional, has_cusolvermg, enable_logging, version, dense_handle, CuSolverParameters
+@public functional, has_cusolvermg, enable_logging, version, dense_handle, CuSolverParameters,
+        check_info!
 
 const _initialized = Ref{Bool}(false)
 """
