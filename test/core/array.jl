@@ -73,6 +73,18 @@ end
     @test_throws ErrorException CuArray{BigFloat, 1}(undef, 64)
 end
 
+eltype_check(::Type{T}) where {T} = CUDACore.check_eltype("CuArray", T)
+@testset "CuArray eltype check at compile time" begin
+    # the compiler evaluates the check of a known element type, also for a struct,
+    # whose field types are checked as well
+    for T in (ComplexF64, NTuple{2,ComplexF32}, Tuple{Symbol,Symbol})
+        ci, _ = only(code_typed(eltype_check, Tuple{Type{T}}))
+        # coverage runs, as on CI, keep a marker statement per covered line
+        code = filter(st -> !Meta.isexpr(st, :code_coverage_effect), ci.code)
+        @test code == Any[Core.ReturnNode(nothing)]
+    end
+end
+
 @testset "synchronization" begin
   a = CUDA.zeros(2, 2)
   synchronize(a)

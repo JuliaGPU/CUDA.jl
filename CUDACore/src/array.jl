@@ -49,11 +49,17 @@ end
 # 3. bitstype unions (`Union{Int, Float32}`, etc)
 #    these are stored contiguously and require a selector array (handled by us)
 # As well as "mutable singleton" types like `Symbol` that use pointer-identity
-
-function valid_type(@nospecialize(T))
+#
+# the answer only depends on the type, so the compiler can evaluate the check when it knows
+# the element type (as in every `CuArray{T}` constructor). the recursion terminates because
+# a type that is allocated inline cannot contain itself inline.
+Base.@assume_effects :foldable function valid_type(@nospecialize(T))
   if Base.allocatedinline(T)
     if hasfieldcount(T)
-      return all(valid_type, fieldtypes(T))
+      # not `all(valid_type, fieldtypes(T))`, which dispatches at run time
+      for i in 1:fieldcount(T)
+        valid_type(fieldtype(T, i)) || return false
+      end
     end
     return true
   elseif Base.ismutabletype(T)
