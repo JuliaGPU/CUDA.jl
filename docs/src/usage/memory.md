@@ -340,3 +340,74 @@ end
 
 By default, the destructor is only called when memory is reclaimed. If it is known not to
 wait for the GPU, pass `blocking=false` to have it called as soon as possible instead.
+
+### Memory for CUDA libraries
+
+Some CUDA libraries, like cuDSS, cuStateVec and cuTensorNet, take the device memory they
+need from the application through a *device memory handler*: C functions they call from
+inside their own API calls to allocate and free memory. With [`CUDA.try_pool_alloc`](@ref)
+and [`CUDA.try_pool_free`](@ref), those functions can use CUDA.jl's memory pool. The memory
+then counts towards CUDA.jl's memory limits and statistics, can reuse memory cached in the
+pool, and is freed without waiting for the GPU.
+
+The library calls these functions with the context of the device that needs memory
+current, which may not be the calling task's (e.g. in cuDSS's multi-GPU mode), possibly on
+a thread of its own. So `try_pool_alloc` takes the device from the stream it is passed, and
+`try_pool_free` from the memory. Neither makes another context current, runs finalizers,
+collects garbage, yields or throws, which `CuArray`'s allocator may do. CUDA.jl's wrappers of driver functions, also the
+`unchecked_` ones, make the task's context current, so they can't be used in these
+functions. When an allocation fails, the library typically fails its call; calling
+`CUDA.reclaim()` before calling it again may help.
+
+The devices need CUDA.jl's memory pool, which [`CUDA.pool_create`](@ref) creates
+beforehand. It returns `nothing` when a device doesn't use a memory pool (e.g. with
+`JULIA_CUDA_MEMORY_POOL=none`); leave the library to allocate memory itself then.
+
+The library has to be called in a GC-safe state, as CUDA.jl's generated wrappers do
+(`@gcsafe_ccall`): if it waits for one of its threads that calls these functions, that
+thread can otherwise wait for a garbage collection that waits for the library's call.
+
+The C functions themselves also need some care. Julia sets up the entry point of a
+`@cfunction` on its first call, and on Julia 1.12 and later again after code was loaded,
+which takes locks and allocates. So call them once before the library may, e.g. whenever a
+library handle is created. They also shouldn't throw, and have to free memory with the size
+it was allocated with. For cuDSS, for example:
+
+```julia
+function device_alloc(ctx::Ptr{Cvoid}, ptr::Ptr{CuPtr{Cvoid}}, size::Csize_t,
+                      stream::Ptr{Cvoid})::Cint
+    ptr == C_NULL && return 1
+    try
+        mem = CUDA.try_pool_alloc(size, stream)
+        mem === nothing && return 1
+        unsafe_store!(ptr, mem)
+        return 0
+    catch
+        return 1
+    end
+end
+function device_free(ctx::Ptr{Cvoid}, ptr::CuPtr{Cvoid}, size::Csize_t,
+                     stream::Ptr{Cvoid})::Cint
+    try
+        CUDA.try_pool_free(ptr, size, stream) ? 0 : 1
+    catch
+        return 1
+    end
+end
+
+if all(dev -> CUDA.pool_create(dev) !== nothing, devs)   # the devices the handle uses
+    alloc = @cfunction(device_alloc, Cint, (Ptr{Cvoid}, Ptr{CuPtr{Cvoid}}, Csize_t, Ptr{Cvoid}))
+    free = @cfunction(device_free, Cint, (Ptr{Cvoid}, CuPtr{Cvoid}, Csize_t, Ptr{Cvoid}))
+    ccall(alloc, Cint, (Ptr{Cvoid}, Ptr{CuPtr{Cvoid}}, Csize_t, Ptr{Cvoid}),
+          C_NULL, Ref(CU_NULL), 0, C_NULL)
+    ccall(free, Cint, (Ptr{Cvoid}, CuPtr{Cvoid}, Csize_t, Ptr{Cvoid}),
+          C_NULL, CU_NULL, 0, C_NULL)
+    handler = cudssDeviceMemHandler_t(C_NULL, alloc, free, ntuple(_ -> Cchar(0), 64))
+    cudssSetDeviceMemHandler(handle, Ref(handler))
+end
+```
+
+While the stream they are passed is being captured into a graph, `try_pool_alloc` and
+`try_pool_free` fail, as the memory would belong to the graph, so library calls that
+allocate memory this way can't be captured. A capture must also not begin on that stream
+while the library may call them, as they can't detect that.

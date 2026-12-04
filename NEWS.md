@@ -180,6 +180,13 @@ CUDA 13 driver. Requires CUDA_Runtime_jll 0.26 and CUDNN_jll 9.28.
 - `CUDA.Profile.write_trace(path, results)` writes the activity captured by
   `CUDA.@profile` as a Chrome trace, to view it on a timeline with
   [Perfetto](https://ui.perfetto.dev).
+- `CUDA.try_pool_alloc` and `CUDA.try_pool_free` allocate and free memory in a single attempt
+  from CUDA.jl's memory pool of a stream's device, counted towards its memory limits and statistics,
+  without retrying, collecting garbage, switching contexts or throwing. They can be used
+  in the callbacks with which libraries like cuDSS, cuStateVec and cuTensorNet ask for
+  memory, also when those allocate on another device than the calling task's.
+  `CUDA.pool_create` creates the pool of a device that CUDA.jl hasn't used yet
+  ([#3653](https://github.com/JuliaGPU/CUDA.jl/issues/3653)).
 
 *Bug fixes*:
 
