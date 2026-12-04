@@ -313,7 +313,7 @@ steps:
           build.message !~ /\[skip [^\]]*(tests|special)/ &&
           (build.message =~ /\[only [^\]]*(tests|special)/ ||
            build.message !~ /\[only / && !build.pull_request.draft)
-        timeout_in_minutes: 60
+        timeout_in_minutes: 90
         commands: |
           echo -e "[CUDACore]\ncodegen = \"nvvm\"\n\n[CUDA_Compiler_jll]\nversion = \"13.5\"" >LocalPreferences.toml
 
