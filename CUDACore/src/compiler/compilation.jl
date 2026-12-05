@@ -63,6 +63,32 @@ GPUCompiler.method_tables(@nospecialize(job::AnyCUDAJob)) =
 
 GPUCompiler.kernel_state_type(job::AnyCUDAJob) = KernelState
 
+GPUCompiler.julia_ir_passes(@nospecialize(job::AnyCUDAJob)) =
+    (@invoke(GPUCompiler.julia_ir_passes(job::CompilerJob))..., intern_string_literals!)
+
+# Replace calls to `literal_symbol` with a string literal argument by the Symbol. Inference
+# doesn't propagate string constants into callees (strings are mutable objects), so this
+# can only be done once the call has been inlined into the function that has the literal.
+function intern_string_literals!(::GPUCompiler.CC.AbstractInterpreter,
+                                 ::GPUCompiler.CC.OptimizationState,
+                                 ir::GPUCompiler.CC.IRCode)
+    stmts = GPUCompiler.ir_stmts(ir)
+    for i in eachindex(stmts)
+        stmt = stmts[i]
+        Meta.isexpr(stmt, :invoke) && length(stmt.args) == 3 || continue
+        callee = stmt.args[1]
+        callee isa Core.CodeInstance && (callee = callee.def)
+        callee isa Core.MethodInstance &&
+            callee.specTypes === Tuple{typeof(literal_symbol), String} || continue
+        arg = GPUCompiler.CC.argextype(stmt.args[3], ir)
+        arg isa Core.Const && arg.val isa String || continue
+        # (Symbols can't contain NUL; leave those to fail as non-literals)
+        occursin('\0', arg.val) && continue
+        stmts[i] = QuoteNode(Symbol(arg.val))
+    end
+    return ir
+end
+
 function GPUCompiler.finish_module!(@nospecialize(job::AnyCUDAJob),
                                     mod::LLVM.Module, entry::LLVM.Function)
     entry = invoke(GPUCompiler.finish_module!,

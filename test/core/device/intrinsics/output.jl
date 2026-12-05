@@ -174,3 +174,180 @@ end
         @test out == "Hello, World$endline"
     end
 end
+
+struct PrintPoint
+    x::Int32
+    y::Float32
+end
+Base.show(io::IO, p::PrintPoint) = print(io, "PrintPoint<", p.x, ", ", p.y, ">")
+
+struct UnprintablePoint end
+Base.show(io::IO, ::UnprintablePoint) = error("cannot show")
+
+@testset "print, println and show" begin
+    # values are formatted on the host, by Julia's own methods
+    _, out = @grab_output @on_device println("Hello, ", 42, ' ', :sym, " ", 1.5f0, " ",
+                                             (1, 2.0), " ", 1//3, " ", Float16(2))
+    @test out == "Hello, 42 sym 1.5 (1, 2.0) 1//3 2.0\n"
+
+    _, out = @grab_output @on_device begin
+        print("a")
+        print("b", 1)
+        println()
+        show("quoted")
+        show(:sym)
+        show(PrintPoint(1, 2))
+        println()
+        show(devnull)
+    end
+    @test out == "ab1\n\"quoted\":symPrintPoint<1, 2.0>\n" * sprint(show, devnull)
+
+    # `stdout` and `stderr` can be passed to kernels
+    function explicit(io)
+        print(io, PrintPoint(3, 4))
+        println(io, " ", 5)
+        show(io, "six")
+        return
+    end
+    _, out = @grab_output @cuda explicit(stdout)
+    @test out == "PrintPoint<3, 4.0> 5\n\"six\""
+    err = mktemp() do path, file
+        redirect_stderr(file) do
+            @cuda explicit(stderr)
+            synchronize()
+        end
+        close(file)
+        read(path, String)
+    end
+    @test err == "PrintPoint<3, 4.0> 5\n\"six\""
+
+    # Symbols don't need to be literals
+    function choose()
+        println(threadIdx().x == 1 ? :left : :right)
+        return
+    end
+    _, out = @grab_output @cuda threads=2 choose()
+    @test sort(split(out)) == ["left", "right"]
+
+    # device pointers print as such
+    function pointers(a)
+        show(pointer(a))
+        return
+    end
+    a = CuArray([1])
+    _, out = @grab_output @cuda pointers(a)
+    @test out == sprint(show, reinterpret(Core.LLVMPtr{Int,AS.Global}, pointer(a)))
+    # (also those that are narrower on the device)
+    function narrow_pointer()
+        println(reinterpret(Core.LLVMPtr{UInt8,6}, UInt64(16)), " ", UInt32(1), " ", :end)
+        return
+    end
+    _, out = @grab_output @cuda narrow_pointer()
+    @test out == "$(reinterpret(Core.LLVMPtr{UInt8,6}, UInt64(16))) 1 end\n"
+
+    # literals only need to be known where they're printed
+    @noinline greet() = println("hello from a function")
+    _, out = @grab_output @on_device greet()
+    @test out == "hello from a function\n"
+
+    # the calls of a thread are handled in order
+    function sequence()
+        t = (blockIdx().x - 1i32) * blockDim().x + threadIdx().x
+        for j in 1:8
+            println(t, " ", j)
+        end
+        return
+    end
+    _, out = @grab_output @cuda threads=256 blocks=4 sequence()
+    lines = [parse.(Int, split(line)) for line in split(out, '\n'; keepempty=false)]
+    @test length(lines) == 1024 * 8
+    @test all(1:1024) do t
+        [j for (s, j) in lines if s == t] == 1:8
+    end
+
+    # values larger than a packet
+    _, out = @grab_output @on_device println(ntuple(identity, Val(20)))
+    @test out == string(ntuple(identity, Val(20))) * "\n"
+
+    # replayed graphs
+    function hello()
+        println("hello from ", threadIdx().x)
+        return
+    end
+    graph = CUDA.capture() do
+        @cuda threads=2 hello()
+    end
+    exec = CUDA.instantiate(graph)
+    for i in 1:2
+        _, out = @grab_output CUDA.launch(exec)
+        @test sort(split(out, '\n'; keepempty=false)) == ["hello from 1", "hello from 2"]
+    end
+
+    # dynamic parallelism
+    function child()
+        println("child ", threadIdx().x)
+        return
+    end
+    function parent()
+        @cuda dynamic=true threads=2 child()
+        return
+    end
+    _, out = @grab_output @cuda parent()
+    @test sort(split(out, '\n'; keepempty=false)) == ["child 1", "child 2"]
+
+    # errors while formatting are thrown when synchronizing
+    function unprintable(out)
+        show(UnprintablePoint())
+        out[1] = 1
+        return
+    end
+    out = CuArray([0])
+    @cuda unprintable(out)
+    err = try
+        synchronize()
+        nothing
+    catch err
+        err
+    end
+    @test err isa CUDACore.HostcallException
+    @test err.error isa ErrorException && err.error.msg == "cannot show"
+    synchronize()
+    # (printing doesn't wait for the host to format the values)
+    @test Array(out) == [1]
+end
+
+@testset "print, println and show: unsupported arguments" begin
+    nonliteral(i) = (println(i == 1 ? "one" : "two"); nothing)
+    @test_throws "strings printed in device code must be literals" @cuda launch=false nonliteral(1)
+    nul() = (println("a\0b"); nothing)
+    @test_throws "strings printed in device code must be literals" @cuda launch=false nul()
+
+    nonisbits() = (println(("a", 1)); nothing)
+    @test_throws "device code can only print isbits values" @cuda launch=false nonisbits()
+
+    # other IO objects can't be passed to kernels
+    explicit(io) = (println(io, 1); nothing)
+    @test_throws "kernels can only write to `stdout` and `stderr`" @cuda explicit(IOBuffer())
+end
+
+# an IO type that works in device code
+struct DeviceSinkIO <: IO
+    ptr::Core.LLVMPtr{Int,AS.Global}
+end
+Base.print(io::DeviceSinkIO, x::Int) = (unsafe_store!(io.ptr, x); nothing)
+
+@testset "print, println and show: other IO types" begin
+    # can't be passed to kernels, even if they work in device code
+    sink_arg(io) = (print(io, 42); nothing)
+    a = CuArray([0])
+    io = DeviceSinkIO(reinterpret(Core.LLVMPtr{Int,AS.Global}, pointer(a)))
+    @test_throws "kernels can only write to `stdout` and `stderr`" @cuda sink_arg(io)
+
+    # but their methods aren't hidden by the ones for printing
+    function sink(a)
+        print(DeviceSinkIO(reinterpret(Core.LLVMPtr{Int,AS.Global}, pointer(a))), 42)
+        return
+    end
+    @cuda sink(a)
+    @test Array(a) == [42]
+end

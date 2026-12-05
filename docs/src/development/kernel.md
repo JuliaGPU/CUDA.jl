@@ -329,33 +329,72 @@ when the index is out of bounds. This can be a costly operation, so make sure to
 
 ## Standard output
 
-CUDA.jl kernels do not yet integrate with Julia's standard input/output, but we provide
-some basic functions to print to the standard output from a kernel:
-
-- `@cuprintf`: print a formatted string to standard output
-- `@cuprint` and `@cuprintln`: print a string and any values to standard output
-- `@cushow`: print the name and value of an object
-
-The `@cuprintf` macro does not support all formatting options; refer to the NVIDIA
-documentation on `printf` for more details. It is often more convenient to use `@cuprintln`
-and rely on CUDA.jl to convert any values to their appropriate string representation:
+Kernels can print with `print`, `println` and `show`. The values are sent to the host and
+formatted there by Julia's own methods (`print(io, x)` and `show(io, x)`), so they print as
+they would on the host, including types with their own `show` method:
 
 ```julia-repl
-julia> @cuda threads=2 (()->(@cuprintln("Hello, I'm thread $(threadIdx().x)!"); return))()
-Hello, I'm thread 1!
-Hello, I'm thread 2!
+julia> function kernel(x)
+           println("thread ", threadIdx().x, ": ", x)
+           return
+       end
+
+julia> @cuda threads=2 kernel(1//3); synchronize()
+thread 1: 1//3
+thread 2: 1//3
 ```
 
-To simply show a value, which can be useful during debugging, use `@cushow`:
+Without an IO argument, output goes to `stdout`. Kernels can't read the `stdout` and
+`stderr` globals, though, so to write to `stderr`, or to print a value of your own type as
+the first argument (`println(x)` only works without an IO argument when `x` is a string,
+Symbol, character, number, pointer, tuple, `nothing` or `missing`), pass the stream to the
+kernel:
 
 ```julia-repl
-julia> @cuda threads=2 (()->(@cushow threadIdx().x; return))()
-(threadIdx()).x = 1
-(threadIdx()).x = 2
+julia> struct Point
+           x::Int
+           y::Int
+       end
+
+julia> function kernel(io, p)
+           println(io, p)
+           return
+       end
+
+julia> @cuda kernel(stderr, Point(1, 2)); synchronize()
+Point(1, 2)
 ```
 
-Note that these aren't full-blown implementations, and only support a very limited number
-of types. As such, they should only be used for debugging purposes.
+Only `stdout` and `stderr` can be passed to kernels; other IO objects are rejected. The
+output goes to the stream as it is when the host writes it, so `redirect_stdout` applies.
+
+The values must be `isbits`, Symbols or string literals. Kernels can't build strings, e.g.
+by interpolation, so print the parts as separate arguments: `println("x = ", x)` instead of
+`println("x = $x")`. A string has to be known to the compiler where it is printed, and
+can't contain NUL characters: passing a literal to a function that isn't inlined, and
+printing it there, fails to compile. Device arrays print as a summary, as the host cannot
+read their contents.
+
+Kernels don't wait for their output to be written. The host writes it as soon as it can,
+and at the latest when the stream or the device is synchronized; to capture it, e.g. with
+`redirect_stdout`, synchronize before restoring standard output. Each thread's output
+appears in the order it printed it, and the output of one call to `print` or `println` isn't
+interleaved with that of other calls. An error in a `show` method is thrown as a
+[`HostcallException`](@ref CUDACore.HostcallException) by the next synchronization.
+Printing is built on [hostcalls](hostcall.md), so the first kernel that prints starts the
+host thread that handles them.
+
+The `@cuprintf`, `@cuprint`, `@cuprintln` and `@cushow` macros print with CUDA's `printf`
+instead, which only supports a few types. Once a kernel that uses it has been loaded, every
+synchronization is slower, and output is dropped when kernels print a lot, so prefer `print`
+and `println`. `@cuprintf` remains for C-style formatting (refer to the NVIDIA documentation
+on `printf` for the supported options):
+
+```julia-repl
+julia> @cuda threads=2 (()->(@cuprintf("thread %d: %.3f\n", threadIdx().x, 1/3); return))()
+thread 1: 0.333
+thread 2: 0.333
+```
 
 
 ## Random numbers

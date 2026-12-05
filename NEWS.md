@@ -25,6 +25,14 @@ latest. The calls are handled by a dedicated host thread, so they make progress 
 Julia's own threads are blocked in CUDA calls
 ([#3243](https://github.com/JuliaGPU/CUDA.jl/pull/3243)).
 
+Kernels can call `print`, `println` and `show`, writing to `stdout`, or to `stdout` or
+`stderr` passed as a kernel argument (the only IO objects kernels accept). The values are sent to the host and formatted there by
+Julia's own `print` and `show` methods, so `isbits` values, Symbols and string literals print
+as they do on the host. Unlike `@cuprintln`, which uses
+CUDA's `printf`, this doesn't make every synchronization slower once a kernel that prints
+has been loaded, and doesn't drop output when kernels print a lot
+([#3665](https://github.com/JuliaGPU/CUDA.jl/pull/3665)).
+
 *Technically breaking changes*:
 
 - cuSOLVER's SVD wrappers `gesvdj!`, `gesvdjBatched!` and `gesvdaStridedBatched!`, and
