@@ -18,6 +18,13 @@ are listed as subsections of the minor release they belong to.
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
 CUDA 13 driver. Requires CUDA_Runtime_jll 0.26 and CUDNN_jll 9.28.
 
+Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
+returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
+soon as the host has received the call, which is handled by the next synchronization at the
+latest. The calls are handled by a dedicated host thread, so they make progress even while
+Julia's own threads are blocked in CUDA calls
+([#3243](https://github.com/JuliaGPU/CUDA.jl/pull/3243)).
+
 *Technically breaking changes*:
 
 - cuSOLVER's SVD wrappers `gesvdj!`, `gesvdjBatched!` and `gesvdaStridedBatched!`, and
