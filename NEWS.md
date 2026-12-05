@@ -16,344 +16,174 @@ are listed as subsections of the minor release they belong to.
 ## v6.6 (unreleased)
 
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
-CUDA 13 driver. Requires CUDA_Runtime_jll 0.26 and CUDNN_jll 9.28.
+CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28 and
+GPUArrays 12.3.
+
+The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
+cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
+versioning. Names that were inconsistent have been renamed, and the old names are
+deprecated (see *Deprecations* below).
 
 *Technically breaking changes*:
 
-- cuSOLVER's SVD wrappers `gesvdj!`, `gesvdjBatched!` and `gesvdaStridedBatched!`, and
-  so `svd` and `svdvals` with `alg=JacobiAlgorithm()` or `alg=ApproximateAlgorithm()`,
-  throw a `LAPACKException` when the solver reports that it did not converge or failed,
-  instead of returning its output. `gesvdaStridedBatched!` fails, for example, to compute
-  the singular vectors of a matrix of rank lower than `rank`, and returned NaNs for them
-  (cuSOLVER reports this from CUDA 12.8; with older versions, the NaNs remain).
-  The default tolerance of the Jacobi wrappers is now `2*sqrt(max(m, n))*eps(real(T))`
-  instead of `eps(real(T))`, which matrices with (numerically) zero singular values
-  often could not reach: `gesvdj` then ran all 100 sweeps, taking several times as long,
-  and occasionally returned an inaccurate result. The old tolerance can resolve the
-  small singular values of graded matrices to a higher relative accuracy; pass
-  `tol=eps(real(T))` to `gesvdj!` for it.
 - `svd`, `svd!`, `svdvals` and `svdvals!` of a `CuMatrix` default to QR iteration
-  (`alg=QRAlgorithm()`, cuSOLVER's `gesvd`) instead of the Jacobi method. On an RTX 5080,
-  QR iteration is 13-45x faster for a ComplexF64 matrix of size 512 or 1466 and 2-4x
-  faster in ComplexF32, and its singular vectors are 90-400x closer to orthonormal at
-  these sizes (`‖UᴴU - I‖` of 3e-13 instead of 7e-11 for ComplexF64 at n = 1466). Both
-  are accurate in norm, but results change: singular vectors can differ in phase and,
-  for repeated or zero singular values, in the basis they choose. Pass `alg=JacobiAlgorithm()` for the old
-  behavior: in single precision, the Jacobi method can be faster at computing singular
-  vectors (up to 1.9x for tall or wide matrices with CUDA 13.5, up to 4x with older CUDA
-  versions), and it resolves the smallest singular values of some graded matrices to a
-  higher relative accuracy. Batches of matrices (3-D arrays) still use the Jacobi method
-  by default.
+  (`alg=QRAlgorithm()`, cuSOLVER's `gesvd`) instead of the Jacobi method. QR iteration
+  is much faster in double precision (13-45x for `ComplexF64` matrices of size 512 to
+  1466 on an RTX 5080), and its singular vectors are closer to orthonormal. Results can
+  change: singular vectors can differ in phase and, for repeated or zero singular values,
+  in the basis they span. Pass `alg=JacobiAlgorithm()` for the old behavior. Batches of
+  matrices (3-D arrays) still use the Jacobi method.
+- cuSOLVER's SVD wrappers (`gesvd!`, `gesvdj!`, `gesvdjBatched!` and
+  `gesvdaStridedBatched!`, and so `svd` and `svdvals`) throw a `LAPACKException` when the
+  solver fails or does not converge, instead of returning inaccurate results or NaNs.
+  The default tolerance of the Jacobi wrappers is now `2*sqrt(max(m, n))*eps(real(T))`;
+  the old tolerance, `eps(real(T))`, was often unreachable for matrices with zero
+  singular values, making them several times slower. Pass `tol=eps(real(T))` for it.
+- With CUDA 13.4 or later, `CUDA.@metrics` locks the GPU's clocks to their base frequency
+  and flushes caches before every replay pass, like Nsight Compute, so results are
+  repeatable but differ from before. The `clock_control` and `cache_control` keywords
+  select other behavior.
+- In `@cuda`, writing `launch`, `dynamic` or `backend` more than once is an error, and
+  launch keywords combined with `launch=false` are reported when the kernel is launched
+  rather than when the macro is expanded (see the splatting feature below).
 
 *New features*:
 
-- `CUDA.set_runtime_version!(:none)` configures an environment to use no CUDA toolkit,
-  as if the system had no NVIDIA driver, and JLLs that have CPU builds use those. Requires
-  CUDA_Runtime_jll 0.26.1 and CUDA_Compiler_jll 0.6.6. When no toolkit was selected for
-  another reason, the error message now lists the common causes instead of assuming a
-  missing driver.
-- Kernels can be compiled with NVIDIA's libNVVM instead of LLVM's NVPTX back-end, by
-  passing `codegen=:nvvm` to `@cuda` and `cufunction`, or by setting CUDACore's `codegen`
-  preference to `"nvvm"`. This is experimental, and requires CUDA 13.5. NVPTX remains the
-  default.
-- `@cuda rdc=true`, `cufunction(...; rdc=true)` and `CUDABackend(; rdc=true)` compile a
-  kernel as relocatable device code, like `nvcc -rdc=true`. Functions that are not
-  inlined can then get their own register allocation, which can avoid spills in a
-  register-heavy callee of a large kernel, but can also raise the kernel's register count
-  and lower its occupancy.
-- `@cuda` accepts splatted keyword arguments, e.g. `@cuda blocks=n config... kernel(a)`
-  with `config = (; threads=256, maxregs=32)`, and routes each to compilation or launch
-  by name at run time. As a consequence, the compiler and launch keyword arguments of a
-  host-side launch are evaluated in the order they are written, and launch keyword arguments
-  combined with `launch=false` are reported when the launch executes, instead of when the
-  macro is expanded. Writing `launch`, `dynamic` or `backend` more than once is now an error.
-- cuFFT fuses broadcasts into transforms that are written with the `@~` macro of
-  LazyArrays.jl, e.g. `abs2.(@~ p * (w .* x))` windows, transforms and takes the power in a
-  single pass ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This uses cuFFT's
-  callbacks, which requires CUDA 13.5 and a Blackwell or newer GPU; elsewhere the same code
-  executes the broadcasts separately. See the cuFFT documentation.
-- Added support for CUDA 13.5: the wrappers were regenerated, and the compatibility
-  databases record PTX ISA 9.5. cuSOLVER's `cusolverDnXsygvStridedBatched` and
-  cuSPARSE's `CUSPARSE_SPSV_ALG2` triangular-solve algorithm are available through
-  the low-level wrappers. On systems with a driver older than R620, CUDA_Driver_jll
-  13.5 can load NVIDIA's forward-compatible 620.70.06 driver.
-- Added support for cuDNN 9.28 (requires CUDNN_jll 9.28), including the low-level
-  wrappers for its graph attention (GAT) operations.
-- `normalize!` and `normalize` of `Float16`, `Float32`, `Float64`, `ComplexF32` and
-  `ComplexF64` arrays keep the 2-norm on the GPU, and no longer synchronize to copy
-  it back.
-- `CUDA.early_gc!(f, false)` runs `f` without the garbage collections that CUDA.jl
-  starts when GPU memory use is high, for code that paces collections itself, such as
-  training loops ([#3532](https://github.com/JuliaGPU/CUDA.jl/issues/3532)).
-- cuSOLVER's dense wrappers take a `check` keyword: with `check=false`, they skip
-  copying the `info` value back to the host to check it, which waited for all queued
-  GPU work, and the failures it reports go unreported. `cuSOLVER.check_info!(f, false)`
-  makes that the default while `f` runs, including for `LinearAlgebra` functions like
-  `qr`.
-- `CUDA.@time` reports the kernels compiled while running the expression, and the
-  share of the time that took. `CUDA.@timed` returns these statistics in the new fields
-  `gpu_compiletime` and `gpu_compilestats`, which also counts the kernels loaded into a
-  context, so that tests can check that a warm call compiles and loads no kernel.
-- `CUDA.@timed` returns the number of synchronizations with the GPU, including the ones
-  CUDA.jl makes itself, in the new field `gpu_syncstats`, so that tests can check that a
-  call doesn't wait for the GPU ([#3590](https://github.com/JuliaGPU/CUDA.jl/issues/3590)).
-- With CUDA 13.4 or later, `CUDA.@metrics` locks the GPU's clocks to their base
-  frequency and flushes caches before every replay pass, as Nsight Compute does, so
-  results are repeatable and comparable with Nsight Compute. Results change: kernels run
-  at base instead of boost clocks, and replay passes no longer see what earlier passes
-  left in the caches, which can reduce memory traffic and durations. The `clock_control`
-  (`:base`, `:boost` or `:none`) and `cache_control` (`:all`, `:l2` or `:none`) keywords
-  select other behavior. `CUPTI.range_profile` takes `clock_control` and `cache_control`
-  keywords too (off by default), and `CUPTI.lock_clocks` and `CUPTI.clock_status` lock
-  clocks and query their state.
-- CUPTI's wrappers are documented public API, covered by semantic versioning:
-  `CUPTI.version`, `library_version`, `can_profile`, `CallbackConfig`, `ActivityConfig`,
-  `enable!`, `@enable!` and `process` for callbacks and activity tracing,
-  `has_range_profiler`, `check_profiler_support`, `ProfilerHost`, `metric_properties`
-  and `range_profile` for hardware metrics, and `has_pc_sampling`,
-  `check_pc_sampling_support`, `pc_sample`, `PCSamples` and `cubin_crc` for PC sampling.
-- cuRAND's public API is documented, and `cuRAND.version()` is public too.
-- cuBLAS's wrappers of the BLAS routines, their batched versions, the batched LAPACK
-  routines and the cuBLASXt (`xt_*`) wrappers are documented public API, covered by
-  semantic versioning. For calling the C API directly, `cuBLAS.handle()` and
-  `cuBLAS.version()` are public too.
-- cuStateVec's wrappers are documented public API, covered by semantic versioning:
-  `CuStateVec` and the functions that apply gates, measure, sample, compute expectation
-  values and access or reorder its elements (`applyMatrix!`, `measureOnZBasis!`,
-  `computeExpectation`, `sample`, `swapIndexBits!`, ...), the helper objects
-  `CuStateVecSampler`, `CuStateVecAccessor`, `CuStateVecDistIndexBitSwapScheduler` and
-  `CuStateVecSubSVMigrator`, and `Pauli`. For calling the C API directly,
-  `cuStateVec.handle()` and `version()` are public too. `sample` takes an optional random
-  number generator.
-- cuSPARSE's wrappers are documented public API, covered by semantic versioning, along
-  with the sparse array types. For calling the C API directly, `cuSPARSE.handle()`,
-  `cuSPARSE.version()` and the descriptors `CuSparseMatrixDescriptor`,
-  `CuSparseVectorDescriptor`, `CuDenseMatrixDescriptor` and `CuDenseVectorDescriptor` are
-  public too, as is `cuSPARSE.prune`.
-- cuSPARSE's `mv!` multiplies BSR matrices with every cuSPARSE version, using the legacy
-  `bsrmv` routine before cuSPARSE 12.6.3. This makes `A * x` work for BSR matrices there.
-- cuTensorNet's wrappers are documented public API, covered by semantic versioning: the
-  network contraction API (`CuNetwork`, `append_tensor!`, `set_output!`,
-  `rehearse_contraction`, `prepare_contraction!`, `autotune!`, `contract!`,
-  `compute_gradients!` and related functions), the tensor decompositions (`tensor_qr!`,
-  `tensor_svd!`, `gate_split!`), and the state API (`CuNetworkState`, `CuNetworkOperator`,
-  `apply!`, `compute!`, `CuStateAccessor`, `CuStateExpectation`, `CuStateMarginal`,
-  `CuStateSampler`, `CuStateProjectionMPS` and related functions). For calling the C API
-  directly, `cuTensorNet.handle()`, `version()` and `cuda_version()` are public too.
-  `autotune!` now takes `NetworkAutotunePreferences` directly, and `purge_cache!` the
-  network.
-- NVML's device and system queries are documented public API, covered by semantic
-  versioning: `NVML.Device`, `devices`, `brand`, `serial`, `index`, `compute_mode`,
-  `compute_capability`, `compute_processes`, `default_applications_clock`,
-  `applications_clock`, `clock_info`, `max_clock_info`, `supported_memory_clocks`,
-  `supported_graphics_clocks`, `clock_event_reasons`, `power_usage`,
-  `energy_consumption`, `temperature`, `memory_info`, `utilization_rates`, `version`,
-  `driver_version` and `cuda_driver_version`. `NVML.name` and `NVML.uuid` are now
-  methods of CUDA.jl's `name` and `uuid`, so they also work unqualified on an
-  `NVML.Device`.
-- cuTENSOR's operations are documented public API, covered by semantic versioning:
-  `contract!`, `permute!`, `reduce!`, `elementwise_binary!` and `elementwise_trinary!`,
-  the `plan_*` functions that plan them ahead, `CuTensorPlan`, and the
-  `cutensorComputeDescriptorEnum` precisions their `compute_type` argument takes. For
-  calling the C API directly, `cuTENSOR.handle()`, `CuTensorDescriptor` and
-  `cuTENSOR.version()` are public too, as are `read_cache!` and `write_cache!`. The
-  block-sparse `CuTensorBS` is documented as experimental.
-- `cuFFT.CuFFTPlan`, the type of the plans that AbstractFFTs' `plan_*` functions return
-  for `CuArray`s (directly, or wrapped in a `ScaledPlan`), is documented public API, including the meaning of its type parameters,
-  and so is `cuFFT.version()`.
-- cuSOLVER's dense wrappers are documented public API, covered by semantic versioning:
-  `potrf!`, `potrs!`, `potri!`, `getrf!`, `getrs!`, `geqrf!`, `ormqr!`, `orgqr!`,
-  `larft!`, `sytrf!`, `sytrs!`, `trtri!`, `gebrd!`, `gesvd!`, `gesvdj!`, `gesvdp!`,
-  `gesvdr!`, `syevd!`, `syevdx!`, `sygvd!`, `sygvj!`, `geev!` and their batched
-  versions, as well as `QRAlgorithm`, `JacobiAlgorithm`, `ApproximateAlgorithm` and
-  `CuSVDBatched`, which select and hold the result of `svd`'s algorithm. For calling the C
-  API directly, `cuSOLVER.dense_handle()`, `cuSOLVER.CuSolverParameters` and
-  `cuSOLVER.version()` are public too.
-- cuSOLVER's wrappers use the 64-bit generic API (`cusolverDnX*`) for routines that it
-  offers alongside the legacy API, from cuSOLVER 11. This makes `gesvd!`, and
-  `svd(A; alg=QRAlgorithm())`, 2-3x faster when computing singular vectors of large
-  matrices. `getrf!` and `getrs!` take 64-bit pivots, using the generic API, as well as
-  32-bit pivots, using the legacy one; `getrf!(A)` keeps returning 32-bit pivots.
-- `CUDA.@profile` reports how long every GPU was busy and idle, counting operations that
-  overlap only once (it used to report the sum of their durations as the time the GPU was
-  busy). The JSON output has these times as `device_busy_ns` and `devices`.
-- `CUDA.Profile.write_trace(path, results)` writes the activity captured by
-  `CUDA.@profile` as a Chrome trace, to view it on a timeline with
+- Kernels can be compiled with NVIDIA's libNVVM instead of LLVM's NVPTX back-end, with
+  `@cuda codegen=:nvvm` or CUDACore's `codegen` preference. This is experimental and
+  requires CUDA 13.5.
+- `@cuda rdc=true` (also for `cufunction` and `CUDABackend`) compiles relocatable device
+  code, like `nvcc -rdc=true`, which can avoid register spills in large kernels.
+- `@cuda` accepts splatted keyword arguments, e.g. `@cuda blocks=n config... kernel(a)`.
+- cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
+  `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
+  ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a
+  Blackwell or newer GPU; elsewhere the broadcasts run separately.
+- `CUDA.set_runtime_version!(:none)` configures an environment to use no CUDA toolkit, so
+  that JLLs with CPU builds use those.
+- Kernel launches no longer allocate on the host on Julia 1.12 and later, so code that
+  launches many kernels no longer builds up garbage.
+- `CUDA.@time` and `CUDA.@timed` report the kernels compiled and the synchronizations with
+  the GPU, so tests can check that a warm call doesn't compile or wait.
+- `CUDA.@profile` reports how long every GPU was busy and idle, and
+  `CUDA.Profile.write_trace` exports a profile as a trace for
   [Perfetto](https://ui.perfetto.dev).
-- `CUDA.try_pool_alloc` and `CUDA.try_pool_free` allocate and free memory in a single attempt
-  from CUDA.jl's memory pool of a stream's device, counted towards its memory limits and statistics,
-  without retrying, collecting garbage, switching contexts or throwing. They can be used
-  in the callbacks with which libraries like cuDSS, cuStateVec and cuTensorNet ask for
-  memory, also when those allocate on another device than the calling task's.
-  `CUDA.pool_create` creates the pool of a device that CUDA.jl hasn't used yet
+- `prof_trigger(n)` counts events from device code, which `CUDA.@metrics` can read with
+  CUPTI 13.5.
+- `CUDA.early_gc!(f, false)` runs `f` without the garbage collections that CUDA.jl
+  triggers under memory pressure, for code like training loops that paces collections
+  itself ([#3532](https://github.com/JuliaGPU/CUDA.jl/issues/3532)).
+- `CUDA.try_pool_alloc` and `CUDA.try_pool_free` allocate from CUDA.jl's memory pool
+  without retrying, collecting garbage or throwing, for use in the allocation callbacks of
+  libraries like cuDSS, cuStateVec and cuTensorNet
   ([#3653](https://github.com/JuliaGPU/CUDA.jl/issues/3653)).
+- cuDNN can select convolution engines by timing them, like PyTorch's
+  `torch.backends.cudnn.benchmark`: enable it with `cuDNN.autotune!(true)` or per call
+  with `autotune=true` ([#3506](https://github.com/JuliaGPU/CUDA.jl/issues/3506)).
+- cuSOLVER's dense wrappers take `check=false` to skip checking the `info` result, which
+  waits for the GPU; `cuSOLVER.check_info!(f, false)` makes that the default while `f`
+  runs, also for `LinearAlgebra` functions like `qr`.
+- cuSOLVER uses the 64-bit generic API where available, making `gesvd!` (and
+  `svd(A; alg=QRAlgorithm())`) 2-3x faster for large matrices. `getrf!` and `getrs!`
+  accept 64-bit pivots.
+- `svd` and `svdvals` of `Hermitian` and `Symmetric` matrices, and `Givens` rotations of
+  `CuArray`s, run on the GPU instead of falling back to scalar code, and
+  `svd(A; alg=QRAlgorithm())` supports wide matrices.
+- cuBLAS's Givens rotation wrappers (`rotg!`, `rotmg!`, `rot!`) accept device-side
+  scalars and then don't synchronize.
+- `A' * A` uses cuBLAS's `syrk` or `herk` (1.7x faster for a 2048×2048 `Float32` matrix),
+  and `normalize!` keeps the norm on the GPU instead of synchronizing.
+- cuFFT transforms along dimensions that are not adjacent to the batch dimensions, e.g.
+  along the second dimension of a 3-D array, run as one call, making them up to 7x faster.
+- Copying a strided block between an `Array` and a `CuArray` with
+  `copyto!(dest, Rdest, src, Rsrc)` uses a single 3-D transfer.
+- cuSPARSE's `mv!`, and so `A * x`, supports BSR matrices with every cuSPARSE version.
+- Precompilation covers more: the first synchronization that waits for the GPU no longer
+  compiles code (about 250 ms), and on Julia 1.12 and 1.13, kernels that use `x^n`,
+  textures or some `randn` methods are no longer recompiled in every session.
 
 *Bug fixes*:
 
-- LinearAlgebra's products, triangular operations and BLAS 1 functions of `CuArray`s,
-  including `dot`, use the implementations in GPUArrays 12.4, which call cuBLAS where it
-  applies. This fixes `false` as a strong zero in `mul!`, `rmul!`, `axpby!` and `rotate!`,
-  and `dot` of pairs of adjoints, and `A' * A` uses `syrk` or `herk` (1.7x faster for a
-  2048×2048 `Float32` matrix on an RTX 5080). Views that cuBLAS
-  can't address, e.g. ones that skip rows, use GPUArrays' kernels instead of being copied
-  first, which makes large triangular products and solves with them slower.
-- `norm`, `normalize!` and `normalize` of `Float32`, `Float64`, `ComplexF32` and
-  `ComplexF64` arrays no longer use cuBLAS' `nrm2`, which drops or inflates the
-  contribution of subnormal elements, depending on the input and the CUDA version:
-  `norm(CuArray(fill(floatmin(Float32)/8, 2)))` was 0.0028x the true norm, and a million
-  subnormal components next to a component of 1e-3 made the norm 35% too large. `norm`
-  now uses GPUArrays' generic implementation, and `normalize!` reduces over the array
-  twice.
-- `svd`, `svd!`, `svdvals` and `svdvals!` with `alg=QRAlgorithm()` support wide
-  matrices, for which they threw an `ArgumentError`.
-- The `default_memory` and `nonblocking_synchronization` preferences are documented
-  under `[CUDACore]` in `LocalPreferences.toml`. Since v6.0, CUDACore reads them from
-  that section, and setting them under `[CUDA]`, as the documentation said to, had no
-  effect. CUDA.jl now warns when they are set under `[CUDA]`.
-- Copying a block between a `CuArray` and an `Array` with `copyto!(dest, Rdest, src, Rsrc)`
-  copies the right elements when the block takes whole columns of one array and a strided
-  range in the next dimension, e.g. `CartesianIndices((1:8, 1:3:9))` of an 8×9 matrix.
-  GPUArrays treated such blocks as contiguous; it is fixed in GPUArrays 12.3, which is now
-  required.
-- On Julia 1.12 and 1.13, kernels compiled during precompilation that raise an integer to
-  a power (`x^n`) are no longer dropped when the package image is loaded, so they aren't
-  compiled again in every session. Requires GPUToolbox 3.7.
-- `CUDA.@profile` no longer deadlocks when NVTX.jl's GC hooks are enabled
-  (`JULIA_NVTX_CALLBACKS=gc`). CUPTI's activity buffers are now managed by native code, so
-  CUPTI can request one while Julia collects garbage.
-- `CUPTI.library_version()` works on Windows with CUDA 13.5, whose CUPTI DLL no longer
-  has the release version in its file name. On Windows, the version is now read from the
-  DLL's version resource.
-- Drawing a single number from cuRAND's library generator works again:
-  `rand(rng)`, `randn(rng)` and `cuRAND.rand_poisson(rng)` with
-  `rng = cuRAND.library_rng()` threw a `MethodError`.
-- `cuRAND.randn` and `randn!` accept the `mean` and `stddev` keyword arguments for
-  element types that cuRAND can't generate itself, like `Float16` and complex
-  numbers, which are generated by the GPUArrays generator instead.
-- cuRAND's library generator fills CPU arrays and array views again, by generating into a
-  `CuArray` and copying the result. Since v3.5, `rand!`, `randn!`, `cuRAND.rand_logn!` and
-  `cuRAND.rand_poisson!` with a `LibraryRNG` and an `Array` failed with a scalar-indexing
-  error or a `MethodError`. They take the same keyword arguments as with a `CuArray`.
-- `cuBLAS.geqrf_batched` and `cuBLAS.trsm_batched` no longer overwrite the matrices
-  passed to them; they copied the vector holding the matrices, but not the matrices.
-- `cuBLAS.copy!(n, x, y)` of `Float16` and `ComplexF16` arrays copies only the first `n`
-  elements, like it does for the other element types, instead of all of them.
-- cuStateVec's `abs2SumArrayBatched` passes its mask bit strings to cuStateVec as 64-bit
-  integers, as it expects, and `collapseByBitStringBatched!` works with bit strings that
-  cover only some of the index bits.
-- cuSPARSE's `ic02` and `ilu02` accept `Symmetric` and `Hermitian` CSR and CSC matrices.
-  Their methods for these wrappers never matched, and would have factored only the stored
-  triangle.
-- cuTensorNet's `CuTensorNetworkSliceGroup(ids)` includes the last slice id of `ids`; it
-  was left out, and a group of one slice crashed the contraction.
-- `NVML.clock_event_reasons` now uses NVML's clock event reasons API on every driver
-  that provides it (R535 and later), instead of falling back to the deprecated clock
-  throttle reasons API on all CUDA 12 drivers.
-- Finalizers now run while `CUDA.@profile`, `CUDA.@metrics`, `CUDA.@sample` and SASS
-  reflection execute code, so profiled code that relies on the GC to free GPU memory no
-  longer runs out of it.
-- cuSOLVER's `getrs!` with 64-bit pivots checks the dimensions of its arguments.
-- Converting a `Diagonal` backed by a `CuArray` to an `Array` or `CuArray` no longer
-  requires cuBLAS to be loaded; without it, these conversions fell back to scalar indexing.
-- On Julia 1.12 and 1.13, kernels compiled during precompilation that sample textures, or
-  that call `randn` with another RNG than the default device RNG or for a float type other
-  than `Float16`, `Float32` and `Float64`, are no longer dropped when the package image is
-  loaded, so they aren't compiled again in every session.
+- `eigen` and `eigvals` of `Hermitian(A, :L)` and `Symmetric(A, :L)` ignored `uplo`, and
+  silently decomposed the wrong matrix when `A` was not symmetric. Matrix functions such
+  as `exp` and `log` of these wrappers were affected too.
+- Memory used on a destroyed stream and then on a new stream that reused its handle could
+  be read before the new stream's work finished, returning stale data
+  ([#3596](https://github.com/JuliaGPU/CUDA.jl/issues/3596)).
+- Unified memory is no longer allocated from a CUDA managed memory pool, which on driver
+  615 (CUDA 13.4) could lose data that the CPU wrote.
+- LinearAlgebra's products, triangular operations and BLAS 1 functions of `CuArray`s now
+  use GPUArrays' BLAS dispatch: `false` is a strong zero in `mul!`, `rmul!`, `axpby!`
+  and `rotate!`, and `dot` of adjoints is correct. Views that cuBLAS can't address use
+  GPUArrays' kernels instead of being copied, which is slower for large triangular
+  operations.
+- `norm` of `Float32`, `Float64`, `ComplexF32` and `ComplexF64` arrays is no longer
+  inaccurate for subnormal elements (cuBLAS's `nrm2` could be off by orders of magnitude).
+- Block copies between `CuArray`s and `Array`s with a stepped range, e.g.
+  `CartesianIndices((1:8, 1:3:9))`, copy the right elements (requires GPUArrays 12.3).
+- Solving with the adjoint or transpose of a GPU factorization no longer throws.
+- The `default_memory` and `nonblocking_synchronization` preferences are read from the
+  `[CUDACore]` section of `LocalPreferences.toml`, as they have been since v6.0; the
+  documentation said `[CUDA]`, where they have no effect. CUDA.jl now warns about that.
+- Programs that spawn many tasks reuse the library handles of finished tasks, instead of
+  creating new handles that each hold device memory.
+- `CUDA.reclaim()` no longer creates a pinned host memory pool only to trim it, which
+  could hang in sandboxed containers
+  ([#3592](https://github.com/JuliaGPU/CUDA.jl/issues/3592)).
+- `synchronize(ctx)` synchronizes `ctx` rather than the task's current context.
+- A failure of an earlier kernel is reported as such, instead of as a failure to load
+  the next kernel's image.
+- `CUDA.@profile` no longer deadlocks with NVTX.jl's GC hooks, and finalizers run during
+  `CUDA.@profile`, `CUDA.@metrics` and `CUDA.@sample`, so profiled code relying on the GC
+  to free memory no longer runs out of it.
+- cuFFT: an inverse plan that outlives its forward plan no longer fails with "Attempt to
+  use a freed reference", and `unsafe_free!` on a plan no longer releases it twice.
+- cuRAND's library generator draws single numbers again, fills CPU arrays and views, and
+  accepts `mean` and `stddev` for `Float16` and complex numbers.
+- cuBLAS's `geqrf_batched` and `trsm_batched` no longer overwrite their inputs.
+- Enzyme: `cudaconvert` handles mixed-activity arguments, as used by Oceananigans
+  ([#3478](https://github.com/JuliaGPU/CUDA.jl/issues/3478)), and the forward rules for
+  `synchronize` and `unsafe_wrap` are fixed.
+- Graph capture rejects views and reinterpretations of arrays from `GPUArrays.@cached`,
+  as it already did for the cached arrays themselves.
 
 *Minor changes*:
 
-- Kernels no longer print a message when they throw an exception. The `KernelException`
-  that the host reports instead names the exception, its reason, and the thread and block
-  that threw it, and at debug level 2 has a device stack trace. It names the thread at
-  debug level 0 too. Throwing code is smaller, as kernels only record which throw site
-  threw. This includes running out of the device heap, which is reported as an
-  `OutOfMemoryError` that says how to grow the heap, and errors of the device runtime
-  when launching kernels from the device, which are reported as a `CuDeviceError` that
-  names the error code.
+- Kernels no longer print a message when they throw. The `KernelException` reported on
+  the host names the exception, its reason, and the thread and block that threw it, and
+  has a device stack trace at debug level 2. Running out of the device heap is reported
+  as an `OutOfMemoryError`.
+- `CUBLASError` uses cuBLAS's own status names and descriptions.
 
-- `Random.seed!` on a cuRAND `LibraryRNG` takes the offset into the random sequence as a
-  keyword argument. The positional form is deprecated:
+*Deprecations*:
 
-  | Deprecated | Replacement |
-  |:--|:--|
-  | `Random.seed!(rng::LibraryRNG, seed, offset)` | `Random.seed!(rng, seed; offset)` |
+| Deprecated | Replacement |
+|:--|:--|
+| `Random.seed!(rng::LibraryRNG, seed, offset)` | `Random.seed!(rng, seed; offset)` |
+| `cuBLAS.devices()`, `ndevices()`, `devices!()` | `xt_devices()`, `xt_ndevices()`, `xt_devices!()` |
+| cuBLAS's `getrf_batched!`, `getrs_batched!`, `getri_batched!` with arrays of pointers | the methods taking arrays |
+| cuSOLVER's `Xpotrf!`, `Xpotrs!`, `Xgeqrf!`, `Xgesvd!`, `Xsyevd!` | `potrf!`, `potrs!`, `geqrf!`, `gesvd!`, `syevd!` |
+| cuSOLVER's `Xgetrf!(A)`, `Xgetrf!(A, ipiv)`, `Xgetrs!` | `getrf!(A, CuVector{Int64}(undef, minimum(size(A))))`, `getrf!(A, ipiv)`, `getrs!` |
+| cuSOLVER's `Xgesvdp!`, `Xgesvdr!`, `Xsyevdx!`, `Xgeev!`, `XsyevBatched!` | `gesvdp!`, `gesvdr!`, `syevdx!`, `geev!`, `syevBatched!` (with a 3-D array) |
+| cuSOLVER's `heevd!`, `hegvd!`, `hegvj!`, `heevjBatched!` | `syevd!`, `sygvd!`, `sygvj!`, `syevjBatched!` |
+| cuSOLVER's `gesvdj!(jobz, A::CuArray{T,3})`, `gesvda!` | `gesvdjBatched!`, `gesvdaStridedBatched!` |
+| cuSOLVER's `gesvdj!` and `Xgesvdp!` with `econ::Int` | the same with `econ::Bool` |
+| `cuSOLVER.devices()`, `ndevices()`, `devices!()` | `mg_devices()`, `mg_ndevices()`, `mg_devices!()` |
+| cuSPARSE wrappers with a positional `index` argument | the same with `; index='O'` |
+| cuSPARSE's `gtsv2!(dl, d, du, B, index)`, `gtsv2(...)` | the same without `index` |
+| cuSPARSE's `sort_coo(A, 'R')`, `sort_coo(A, 'C')` | `sort_coo(A; by=:row)`, `sort_coo(A; by=:col)` |
+| cuSPARSE's `mv2!` | `mv!` |
+| cuStateVec's `applyPauliExp!` | `applyPauliRotation!` |
+| cuStateVec's `swapIndexBitsMultiDevice!` | `multiDeviceSwapIndexBits!` |
+| cuStateVec's `expectation`, `expectationBatched`, `expectationsOnPauliBasis` | `computeExpectation` (which returns the value, not a `Ref`), `computeExpectationBatched`, `computeExpectationsOnPauliBasis` |
+| `CuStateVec(T, n_qubits)` | `CuStateVec{T}(n_qubits)` |
+| cuTENSOR's `elementwise_binary_execute!`, `elementwise_trinary_execute!` | `elementwise_binary!`, `elementwise_trinary!` |
+| cuTensorNet's `CuTensorNetwork`, `perform_contraction!` | `CuNetwork` with `append_tensor!`, `set_output!`, `prepare_contraction!`, `contract!` |
+| cuTensorNet's `perform_contraction!(..., AutoTune(); prefs)` | `autotune!(net; prefs=NetworkAutotunePreferences(...))` |
+| cuTensorNet's `qr!`, `svd!` on tensors, `gateSplit!(...; gateAlgo)` | `tensor_qr!`, `tensor_svd!`, `gate_split!(...; algo)` |
 
-- `cuBLAS.devices()`, `ndevices()` and `devices!()`, which select the devices cuBLASXt uses,
-  are renamed `xt_devices()`, `xt_ndevices()` and `xt_devices!()`; the old names are
-  deprecated. The methods of `getrf_batched!`, `getrs_batched!` and `getri_batched!` that
-  take arrays of device pointers are deprecated in favour of those taking arrays.
-
-- cuStateVec's wrappers are named after the routine they call. The old names are
-  deprecated:
-
-  | Deprecated | Replacement |
-  |:--|:--|
-  | `applyPauliExp!` | `applyPauliRotation!` |
-  | `swapIndexBitsMultiDevice!` | `multiDeviceSwapIndexBits!` |
-  | `expectation`, `expectationBatched`, `expectationsOnPauliBasis` | `computeExpectation`, `computeExpectationBatched`, `computeExpectationsOnPauliBasis` |
-  | `CuStateVec(T, n_qubits)` | `CuStateVec{T}(n_qubits)` |
-
-  `computeExpectation` returns the expectation value, where `expectation` returned it in a
-  `Ref`, together with one for a residual norm that cuStateVec doesn't compute.
-
-- cuSPARSE's wrappers take the index base of their sparse operands as the keyword `index`,
-  defaulting to one-based (`'O'`), like the constructors of the sparse arrays. The
-  positional forms are deprecated; algorithms stay a positional argument:
-
-  | Deprecated | Replacement |
-  |:--|:--|
-  | `mv!(transa, alpha, A, X, beta, Y, index[, algo])`, and likewise `mm!`, `bmm!`, `gemm!`, `gemm`, `gemv`, `sv!`, `sm!`, `sddmm!` | `mv!(transa, alpha, A, X, beta, Y[, algo]; index='O')` |
-  | `gather!`, `scatter!`, `axpby!`, `rot!`, `vv!`, `sv2!`, `sv2`, `sm2!`, `sm2`, `gemvi!`, `geam`, `axpby`, `color`, `prune` with a trailing `index` | the same with `; index='O'` |
-  | `ic02!`, `ic02`, `ilu02!`, `ilu02`, `sort_csr`, `sort_csc` with an `index` argument | the same with `; index='O'` |
-  | `gtsv2!(dl, d, du, B, index)`, `gtsv2(dl, d, du, B, index)` | `gtsv2!(dl, d, du, B)`, `gtsv2(dl, d, du, B)` |
-  | `sort_coo(A, 'R')`, `sort_coo(A, 'C')` | `sort_coo(A; by=:row)`, `sort_coo(A; by=:col)` |
-  | `mv2!` | `mv!` |
-
-- cuTensorNet's contraction API built on network descriptors and contraction plans,
-  which NVIDIA deprecated, is deprecated in favor of `CuNetwork`, and the decompositions
-  no longer extend `LinearAlgebra.qr!` and `svd!`. The old names keep working with a
-  deprecation warning:
-
-  | Deprecated | Replacement |
-  |:--|:--|
-  | `CuTensorNetwork`, `perform_contraction!` | `CuNetwork` with `append_tensor!`, `set_output!`, `prepare_contraction!` and `contract!` |
-  | `perform_contraction!(..., AutoTune(); prefs=AutotunePreferences(...))` | `autotune!(net; prefs=NetworkAutotunePreferences(...))` before `contract!` |
-  | `qr!(A, modes_a, Q, modes_q, R, modes_r)` and the `CuTensor` method | `tensor_qr!` |
-  | `svd!(A, modes_a, U, modes_u, S, V, modes_v)` and the `CuTensor` method | `tensor_svd!` |
-  | `gateSplit!(...; gateAlgo)` | `gate_split!(...; algo)` |
-
-  `CuTensorNetwork`'s custom strides have no replacement: NVIDIA's new API only takes
-  tensors in the default (column-major) layout.
-
-- `NVML.compute_processes` always returns a
-  `Dict{Int,@NamedTuple{used_gpu_memory::Union{Int,Missing}}}`, also when no process
-  uses the GPU, instead of an untyped `Dict()`.
-
-- cuTENSOR's elementwise operations are named like its other operations. The old names
-  are deprecated:
-
-  | Deprecated | Replacement |
-  |:--|:--|
-  | `elementwise_binary_execute!` | `elementwise_binary!` |
-  | `elementwise_trinary_execute!` | `elementwise_trinary!` |
-
-- cuSOLVER's wrappers have one name per routine, after LAPACK's. The old names are
-  deprecated:
-
-  | Deprecated | Replacement |
-  |:--|:--|
-  | `Xpotrf!`, `Xpotrs!`, `Xgeqrf!`, `Xgesvd!`, `Xsyevd!` | `potrf!`, `potrs!`, `geqrf!`, `gesvd!`, `syevd!` |
-  | `Xgetrf!(A)`, `Xgetrf!(A, ipiv)`, `Xgetrs!` | `getrf!(A, CuVector{Int64}(undef, minimum(size(A))))`, `getrf!(A, ipiv)`, `getrs!` |
-  | `Xgesvdp!`, `Xgesvdr!`, `Xsyevdx!`, `Xgeev!`, `XsyevBatched!` | `gesvdp!`, `gesvdr!`, `syevdx!`, `geev!`, `syevBatched!` |
-  | `heevd!`, `hegvd!`, `hegvj!`, `heevjBatched!` | `syevd!`, `sygvd!`, `sygvj!`, `syevjBatched!` |
-  | `gesvdj!(jobz, A::CuArray{T,3})`, `gesvda!` | `gesvdjBatched!`, `gesvdaStridedBatched!` |
-  | `gesvdj!(jobz, econ::Int, A)`, `Xgesvdp!(jobz, econ::Int, A)` | `gesvdj!(jobz, econ::Bool, A)`, `gesvdp!(jobz, econ::Bool, A)` |
-  | `cuSOLVER.devices()`, `ndevices()`, `devices!()` | `cuSOLVER.mg_devices()`, `mg_ndevices()`, `mg_devices!()` |
-
-  `XsyevBatched!` on an `n×(n⋅batch)` matrix has no replacement: pass a 3-D array to
-  `syevBatched!`.
-- cuSOLVER's `gesvd!` throws a `LAPACKException` when the algorithm does not converge, as
-  `LinearAlgebra.LAPACK.gesvd!` does, instead of returning an inaccurate result.
+cuTensorNet's custom strides have no replacement, as NVIDIA's new API only takes
+column-major tensors.
 
 
 ## v6.5 (October 2026)
@@ -539,25 +369,12 @@ line of PTX code with `CUDATools.code_ptx`. This requires CUDA 13 or later.
   `compute_type=Float32` to accumulate products of `Float16` matrices in
   `Float32` instead of `Float16`
   ([#2020](https://github.com/JuliaGPU/CUDA.jl/issues/2020)).
-- cuBLAS's Givens rotation wrappers accept device-side scalars, i.e., a `CuRef`
-  or a one-element `CuArray`, and then do not synchronize with the GPU:
-  `rotg!(a, b)` updates `a` and `b` in place and returns `c` and `s` as
-  `CuRef`s that can be passed directly to `rot!`, and `rotmg!` updates `d1`,
-  `d2` and `x` in place. `rot!` itself accepts device-side `c` and `s` as
-  well; before, those calls threw a `MethodError`.
 
 - cuDNN's `convolution!`, `convolution_data_gradient!`,
   `convolution_filter_gradient!`, `maxpool!`, `meanpool!`, `∇maxpool!` and
   `∇meanpool!`, and graph tensors, accept strided views, such as a range of
   channels, which run as fast as dense arrays instead of needing a copy
   ([#3472](https://github.com/JuliaGPU/CUDA.jl/issues/3472)).
-- cuDNN's convolutions can select their engine by timing the candidates, instead of
-  taking the first one proposed by cuDNN's heuristics, like PyTorch's
-  `torch.backends.cudnn.benchmark`. Enable it with `cuDNN.autotune!(true)`, or per call
-  with `autotune=true`. On an RTX 5080, this reduces the convolution time of a
-  ResNet-18 training step on 64×64 images by 12%, at the cost of a few hundred
-  milliseconds for every new shape. Graphs can be autotuned with `cuDNN.autotune!(graph,
-  bindings)` ([#3506](https://github.com/JuliaGPU/CUDA.jl/issues/3506)).
 
 *Bug fixes*:
 
