@@ -8,7 +8,8 @@ managed memory object; may throw an [`OutOfGPUMemoryError`](@ref) if the allocat
 cannot be satisfied.
 """
 @inline pool_alloc(sz::Integer) = pool_alloc(DeviceMemory, sz)
-@inline function pool_alloc(::Type{B}, sz) where {B<:AbstractMemory}
+# (internally, `state` can select another stream to allocate on)
+@inline function pool_alloc(::Type{B}, sz, state=nothing) where {B<:AbstractMemory}
   # 0-byte allocations shouldn't hit the pool
   sz == 0 && return Managed(B())
 
@@ -17,7 +18,7 @@ cannot be satisfied.
   # compute-sanitizer flags it, so make the allocation cover that word.
   sz = cld(sz, 4) * 4
 
-  state = active_state()
+  state = something(state, active_state())
   # (deciding to allocate for a capture is part of the submission, see `CaptureScope`)
   managed = capture_submission(state.stream) do
     in_capture(state.stream) ? capture_alloc(B, sz, state) : nothing
@@ -35,7 +36,7 @@ cannot be satisfied.
   Base.@atomic alloc_stats.total_time += time
   # NOTE: total_time might be an over-estimation if we trigger GC somewhere else
 
-  return Managed(mem; owned_allocation=true)
+  return Managed(mem; stream=state.stream, owned_allocation=true)
 end
 @inline function _pool_alloc(::Type{DeviceMemory}, sz, state)
   if stream_ordered(state.device)

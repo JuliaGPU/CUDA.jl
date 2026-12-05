@@ -70,6 +70,11 @@ deprecated (see *Deprecations* below).
   which failed at run time.
 - WMMA supports TensorFloat-32: `Float32` input matrices with the shape 16×16×8
   (`WMMA.Config{16, 16, 8, Float32}`), on devices of compute capability 8.0 or higher.
+- Kernels can take arguments larger than the parameter space of a launch (4 KiB, or
+  32764 bytes from compute capability 7.0 with PTX ISA 8.1): as few as needed, preferably
+  the largest, are passed through device memory, which every launch uploads, instead of
+  raising an error
+  ([#2119](https://github.com/JuliaGPU/CUDA.jl/issues/2119)).
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
   ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a
