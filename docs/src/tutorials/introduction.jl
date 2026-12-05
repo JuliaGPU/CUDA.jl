@@ -260,8 +260,29 @@ fill!(y_d, 2)
 @test all(Array(y_d) .== 3.0f0)
 
 # Note the `threads=256` here, which divides the work among 256 threads numbered in a
-# linear pattern. (For a two-dimensional array, we might have used `threads=(16, 16)` and
-# then both `x` and `y` would be relevant.)
+# linear pattern. For a two-dimensional array, we can use both `x` and `y` indices and
+# launch a two-dimensional grid of blocks:
+
+function gpu_add2d!(y, x)
+    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+    if i <= size(y, 1) && j <= size(y, 2)
+        @inbounds y[i, j] += x[i, j]
+    end
+    return nothing
+end
+
+m, n = 1024, 512
+x2d = CUDA.fill(1.0f0, m, n)
+y2d = CUDA.fill(2.0f0, m, n)
+threads2d = (16, 16)
+blocks2d = (cld(m, 16), cld(n, 16))
+
+@cuda threads=threads2d blocks=blocks2d gpu_add2d!(y2d, x2d)
+@test all(Array(y2d) .== 3.0f0)
+
+# The bounds checks are needed because the final thread block in each dimension can
+# extend past the edges of the matrix.
 
 # Now let's try benchmarking it:
 
