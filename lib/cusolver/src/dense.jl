@@ -1,6 +1,6 @@
 
 using LinearAlgebra
-using LinearAlgebra: BlasInt, checksquare
+using LinearAlgebra: BlasInt, checksquare, chkstride1
 using LinearAlgebra.LAPACK: chkargsok, chklapackerror, chktrans, chkside, chkdiag, chkuplo
 
 using cuBLAS: unsafe_batch
@@ -683,8 +683,6 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvd_bufferSize, :cusolverDnSg
             m, n = size(A)
             (m < n) && throw(ArgumentError("CUSOLVER's gesvd requires m ≥ n"))
             k = min(m, n)
-            lda = max(1, stride(A, 2))
-            dh = dense_handle()
 
             U = if jobu === 'A'
                 similar(A, $elty, (m, m))
@@ -695,7 +693,6 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvd_bufferSize, :cusolverDnSg
             else
                 error("jobu must be one of 'A', 'S', 'O', or 'N'")
             end
-            ldu = U == CU_NULL ? 1 : max(1, stride(U, 2))
             S = similar(A, $relty, k)
             Vt = if jobvt === 'A'
                 similar(A, $elty, (n, n))
@@ -706,7 +703,20 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvd_bufferSize, :cusolverDnSg
             else
                 error("jobvt must be one of 'A', 'S', 'O', or 'N'")
             end
+
+            legacy_gesvd!(jobu, jobvt, A, S, U, Vt; check)
+            return U, S, Vt
+        end
+
+        # U and Vt are CU_NULL when they are not referenced
+        function legacy_gesvd!(jobu::Char, jobvt::Char, A::StridedCuMatrix{$elty},
+                               S::StridedCuVector{$relty}, U, Vt;
+                               check::Bool=check_info_scope[])
+            m, n = size(A)
+            lda = max(1, stride(A, 2))
+            ldu = U == CU_NULL ? 1 : max(1, stride(U, 2))
             ldvt = Vt == CU_NULL ? 1 : max(1, stride(Vt, 2))
+            dh = dense_handle()
 
             function bufferSize()
                 out = Ref{Cint}(0)
@@ -726,7 +736,7 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvd_bufferSize, :cusolverDnSg
                 chklapackerror(BlasInt(info))
             end
 
-            return U, S, Vt
+            return S
         end
     end
 end
@@ -778,7 +788,6 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdj_bufferSize, :cusolverDnS
                          max_sweeps::Int=100,
                          check::Bool=check_info_scope[])
             m,n     = size(A)
-            lda     = max(1, stride(A, 2))
             gesvdj_fits(jobz, econ, A) ||
                 throw(ArgumentError("CUSOLVER's gesvdj cannot handle a $m×$n matrix: its 32-bit workspace size overflows. Use svd(A; alg=QRAlgorithm()) or gesvd! instead."))
             # Warning! For some reason, the solver needs to access U and V even
@@ -788,17 +797,47 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdj_bufferSize, :cusolverDnS
             else
                 similar(A, $elty, (m, m))
             end
-            ldu     = max(1, stride(U, 2))
-
             S       = similar(A, $relty, min(m,n))
-
             V = if jobz === 'V' && econ && m < n
                 similar(A, $elty, (n, m))
             else
                 similar(A, $elty, (n, n))
             end
-            ldv     = max(1, stride(V, 2))
+            legacy_gesvdj!(jobz, econ, A, S, U, V, tol, max_sweeps, check)
+            U, S, V
+        end
 
+        function gesvdj!(A::StridedCuMatrix{$elty},
+                         S::StridedCuVector{$relty}=similar(A, $relty, min(size(A)...)),
+                         U::StridedCuMatrix{$elty}=similar(A, $elty, size(A, 1), min(size(A)...)),
+                         Vᴴ::StridedCuMatrix{$elty}=similar(A, $elty, min(size(A)...), size(A, 2));
+                         tol::Real=gesvdj_tol(A),
+                         max_sweeps::Int=100,
+                         check::Bool=check_info_scope[])
+            chkstride1(A, S, U, Vᴴ)
+            m, n = size(A)
+            minmn = min(m, n)
+            jobz, econ = svd_job(A, S, U, Vᴴ)
+            gesvdj_fits(jobz, econ, A) ||
+                throw(ArgumentError("CUSOLVER's gesvdj cannot handle a $m×$n matrix: its 32-bit workspace size overflows. Use svd(A; alg=QRAlgorithm()) or gesvd! instead."))
+            # cuSOLVER computes V, and references U and V also without vectors
+            Ũ = jobz == 'V' ? U : similar(A, $elty, m, minmn)
+            Ṽ = similar(A, $elty, n, jobz == 'V' ? size(Vᴴ, 1) : minmn)
+            legacy_gesvdj!(jobz, econ, A, S, Ũ, Ṽ, tol, max_sweeps, check)
+            jobz == 'V' && adjoint!(Vᴴ, Ṽ)
+            Ũ === U || unsafe_free!(Ũ)
+            unsafe_free!(Ṽ)
+            U, S, Vᴴ
+        end
+
+        function legacy_gesvdj!(jobz::Char, econ::Bool, A::StridedCuMatrix{$elty},
+                                S::StridedCuVector{$relty}, U::StridedCuMatrix{$elty},
+                                V::StridedCuMatrix{$elty}, tol::Real, max_sweeps::Int,
+                                check::Bool)
+            m,n     = size(A)
+            lda     = max(1, stride(A, 2))
+            ldu     = max(1, stride(U, 2))
+            ldv     = max(1, stride(V, 2))
             params  = Ref{gesvdjInfo_t}(C_NULL)
             dh = dense_handle()
 
@@ -827,7 +866,7 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdj_bufferSize, :cusolverDnS
                 cusolverDnDestroyGesvdjInfo(params[])
             end
 
-            U, S, V
+            S
         end
     end
 end
@@ -843,17 +882,71 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdjBatched_bufferSize, :cuso
                          max_sweeps::Int=100,
                          check::Bool=check_info_scope[])
             m, n, batchSize = size(A)
+            U = similar(A, $elty, (m, m, batchSize))
+            S = similar(A, $relty, (min(m, n), batchSize))
+            V = similar(A, $elty, n, n, batchSize)
+            legacy_gesvdjBatched!(jobz, A, S, U, V, tol, max_sweeps, check)
+            U, S, V
+        end
+
+        function gesvdjBatched!(A::StridedCuArray{$elty,3},
+                                S::StridedCuMatrix{$relty}=similar(A, $relty, min(size(A, 1), size(A, 2)), size(A, 3)),
+                                U::StridedCuArray{$elty,3}=similar(A, $elty, size(A, 1), min(size(A, 1), size(A, 2)), size(A, 3)),
+                                Vᴴ::StridedCuArray{$elty,3}=similar(A, $elty, min(size(A, 1), size(A, 2)), size(A, 2), size(A, 3));
+                                tol::Real=gesvdj_tol(A),
+                                max_sweeps::Int=100,
+                                check::Bool=check_info_scope[])
+            chkstride1(A, S, U, Vᴴ)
+            m, n, batchSize = size(A)
+            minmn = min(m, n)
+            size(S) == (minmn, batchSize) ||
+                throw(DimensionMismatch("size mismatch between A and S"))
+            if isempty(U) && isempty(Vᴴ)
+                jobz = 'N'
+            else
+                jobz = 'V'
+                chkdistinct(A, U, Vᴴ)
+                size(U, 3) == size(Vᴴ, 3) == batchSize ||
+                    throw(DimensionMismatch("batch size mismatch between A and U or Vᴴ"))
+                size(U, 1) == m ||
+                    throw(DimensionMismatch("row size mismatch between A and U"))
+                size(Vᴴ, 2) == n ||
+                    throw(DimensionMismatch("column size mismatch between A and Vᴴ"))
+                (size(U, 2) == size(Vᴴ, 1) == minmn) || (size(U, 2) == m && size(Vᴴ, 1) == n) ||
+                    throw(DimensionMismatch("invalid column size of U or row size of Vᴴ"))
+            end
+            # cuSOLVER computes square U and V, and references them also without vectors
+            Ũ = size(U) == (m, m, batchSize) ? U : similar(A, $elty, m, m, batchSize)
+            Ṽ = similar(A, $elty, n, n, batchSize)
+            legacy_gesvdjBatched!(jobz, A, S, Ũ, Ṽ, tol, max_sweeps, check)
+            if jobz == 'V'
+                Ũ === U || copyto!(U, view(Ũ, :, 1:size(U, 2), :))
+                Vᴴ .= conj.(PermutedDimsArray(view(Ṽ, :, 1:size(Vᴴ, 1), :), (2, 1, 3)))
+            end
+            Ũ === U || unsafe_free!(Ũ)
+            unsafe_free!(Ṽ)
+            U, S, Vᴴ
+        end
+
+        function legacy_gesvdjBatched!(jobz::Char, A::StridedCuArray{$elty,3},
+                                       S::StridedCuMatrix{$relty}, U::StridedCuArray{$elty,3},
+                                       V::StridedCuArray{$elty,3}, tol::Real, max_sweeps::Int,
+                                       check::Bool)
+            m, n, batchSize = size(A)
             if m > 32 || n > 32
                 throw(ArgumentError("CUSOLVER's gesvdjBatched currently requires m <=32 and n <= 32"))
             end
+            chkstride1(A, S, U, V)
+            # cuSOLVER takes one leading dimension per array, and expects the matrices to
+            # follow each other without gaps, and the singular values without any
+            stride(S, 2) == size(S, 1) ||
+                throw(ArgumentError("the singular values of each matrix must follow each other without gaps"))
+            for X in (A, U, V)
+                stride(X, 3) == stride(X, 2) * size(X, 2) ||
+                    throw(ArgumentError("the matrices of a batch must follow each other without gaps"))
+            end
             lda = max(1, stride(A, 2))
-
-            U = similar(A, $elty, (m, m, batchSize))
             ldu = max(1, stride(U, 2))
-
-            S = similar(A, $relty, (min(m, n), batchSize))
-
-            V = similar(A, $elty, n, n, batchSize)
             ldv = max(1, stride(V, 2))
 
             params = Ref{gesvdjInfo_t}(C_NULL)
@@ -890,7 +983,7 @@ for (bname, fname, elty, relty) in ((:cusolverDnSgesvdjBatched_bufferSize, :cuso
                 cusolverDnDestroyGesvdjInfo(params[])
             end
 
-            U, S, V
+            S
         end
     end
 end
@@ -965,13 +1058,13 @@ for (bname, fname, elty, relty) in ((:cusolverDnSsyevd_bufferSize, :cusolverDnSs
                                     (:cusolverDnZheevd_bufferSize, :cusolverDnZheevd, :ComplexF64, :Float64))
     @eval begin
         function legacy_syevd!(jobz::Char,
-                        uplo::Char,
-                        A::StridedCuMatrix{$elty};
-                        check::Bool=check_info_scope[])
+                               uplo::Char,
+                               A::StridedCuMatrix{$elty},
+                               W::StridedCuVector{$relty};
+                               check::Bool=check_info_scope[])
             chkuplo(uplo)
             n   = checksquare(A)
             lda = max(1, stride(A, 2))
-            W   = CuArray{$relty}(undef, n)
             dh  = dense_handle()
 
             function bufferSize()
@@ -1098,6 +1191,79 @@ for (jname, bname, fname, elty, relty) in ((:sygvj!, :cusolverDnSsygvj_bufferSiz
             elseif jobz == 'V'
                 return W, A, B
             end
+        end
+    end
+end
+
+for (bname, fname, elty, relty) in ((:cusolverDnSsyevj_bufferSize, :cusolverDnSsyevj, :Float32, :Float32),
+                                    (:cusolverDnDsyevj_bufferSize, :cusolverDnDsyevj, :Float64, :Float64),
+                                    (:cusolverDnCheevj_bufferSize, :cusolverDnCheevj, :ComplexF32, :Float32),
+                                    (:cusolverDnZheevj_bufferSize, :cusolverDnZheevj, :ComplexF64, :Float64))
+    @eval begin
+        function syevj!(jobz::Char,
+                        uplo::Char,
+                        A::StridedCuMatrix{$elty};
+                        tol::Real=gesvdj_tol(A),
+                        max_sweeps::Int=100,
+                        check::Bool=check_info_scope[])
+            W = similar(A, $relty, checksquare(A))
+            legacy_syevj!(jobz, uplo, A, W, tol, max_sweeps, check)
+            if jobz == 'N'
+                return W
+            elseif jobz == 'V'
+                return W, A
+            end
+        end
+
+        function syevj!(A::StridedCuMatrix{$elty},
+                        W::StridedCuVector{$relty}=similar(A, $relty, checksquare(A)),
+                        V::StridedCuMatrix{$elty}=similar(A, $elty, size(A));
+                        uplo::Char='U',
+                        tol::Real=gesvdj_tol(A),
+                        max_sweeps::Int=100,
+                        check::Bool=check_info_scope[])
+            chkstride1(A, W, V)
+            jobz = eigh_job(A, W, V)
+            legacy_syevj!(jobz, uplo, A, W, tol, max_sweeps, check)
+            jobz == 'V' && V !== A && copyto!(V, A)
+            W, V
+        end
+
+        function legacy_syevj!(jobz::Char, uplo::Char, A::StridedCuMatrix{$elty},
+                               W::StridedCuVector{$relty}, tol::Real, max_sweeps::Int,
+                               check::Bool)
+            chkuplo(uplo)
+            n = checksquare(A)
+            lda = max(1, stride(A, 2))
+            params = Ref{syevjInfo_t}(C_NULL)
+            dh = dense_handle()
+
+            function bufferSize()
+                out = Ref{Cint}(0)
+                $bname(dh, jobz, uplo, n, A, lda, W, out, params[])
+                return out[] * sizeof($elty)
+            end
+
+            cusolverDnCreateSyevjInfo(params)
+            try
+                cusolverDnXsyevjSetTolerance(params[], tol)
+                cusolverDnXsyevjSetMaxSweeps(params[], max_sweeps)
+
+                with_workspace(dh.workspace_gpu, bufferSize) do buffer
+                    $fname(dh, jobz, uplo, n, A, lda, W,
+                           buffer, sizeof(buffer) ÷ sizeof($elty), dh.info, params[])
+                end
+
+                # info = n + 1 means that the method did not converge
+                if check
+                    info = @allowscalar dh.info[1]
+                    chklapackerror(BlasInt(info))
+                end
+            finally
+                cusolverDnDestroySyevjInfo(params[])
+            end
+
+            W
         end
     end
 end
@@ -1366,7 +1532,7 @@ end
 ## documentation of the wrappers above, which are defined per element type
 
 @public potri!, sytrf!, ormqr!, orgqr!, gebrd!, gesvdj!, gesvdjBatched!, gesvdaStridedBatched!,
-        sygvd!, sygvj!, syevjBatched!, potrfBatched!, potrsBatched!
+        sygvd!, sygvj!, syevj!, syevjBatched!, potrfBatched!, potrsBatched!
 
 """
     potri!(uplo, A; check=true) -> A
@@ -1439,6 +1605,13 @@ of a graded matrix to a higher relative accuracy, but larger matrices with (nume
 zero singular values can fail to converge to it. Throws an `ArgumentError` for matrices too
 large for the 32-bit API; use [`gesvd!`](@ref) for those.
 
+    gesvdj!(A, S, U, Vᴴ; tol, max_sweeps=100, check=true) -> U, S, Vᴴ
+
+Write the singular values and vectors to the arrays that are passed instead, and return
+`Vᴴ` rather than `V`. `U` and `Vᴴ` are either `m×min(m, n)` and `min(m, n)×n`, or `m×m`
+and `n×n`, or both empty to compute only `S`, which has length `min(m, n)`. Without `U`,
+`Vᴴ` and `S`, they are allocated with the smaller sizes.
+
 Wraps `cusolverDn<t>gesvdj`.
 """
 gesvdj!
@@ -1447,8 +1620,16 @@ gesvdj!
     gesvdjBatched!(jobz, A; tol=2*sqrt(max(size(A, 1), size(A, 2)))*eps(real(eltype(A))), max_sweeps=100, check=true) -> U, S, V
 
 Compute the singular value decomposition of each matrix `A[:, :, i]` of a 3-D array, as
-[`gesvdj!`](@ref) does. The matrices can be at most 32×32. `U`, `S` and `V` are 3-D and
-2-D arrays holding the results for each matrix.
+[`gesvdj!`](@ref) does. The matrices can be at most 32×32, and must follow each other in
+memory without gaps. `U`, `S` and `V` are 3-D and 2-D arrays holding the results for each
+matrix.
+
+    gesvdjBatched!(A, S, U, Vᴴ; tol, max_sweeps=100, check=true) -> U, S, Vᴴ
+
+Write the singular values and vectors to the arrays that are passed instead, and return
+`Vᴴ` rather than `V`. For `m×n×b` `A`, `S` is `min(m, n)×b`, and `U` and `Vᴴ` are either
+`m×min(m, n)×b` and `min(m, n)×n×b`, or `m×m×b` and `n×n×b`, or both empty to compute only
+`S`. Without `U`, `Vᴴ` and `S`, they are allocated with the smaller sizes.
 
 Wraps `cusolverDn<t>gesvdjBatched`.
 """
@@ -1489,6 +1670,22 @@ Like [`sygvd!`](@ref), but with the Jacobi method.
 Wraps `cusolverDn<t>sygvj` (`hegvj` for complex matrices).
 """
 sygvj!
+
+"""
+    syevj!(jobz, uplo, A; tol=2*sqrt(size(A, 1))*eps(real(eltype(A))), max_sweeps=100, check=true) -> W         # jobz = 'N'
+    syevj!(jobz, uplo, A; tol=2*sqrt(size(A, 1))*eps(real(eltype(A))), max_sweeps=100, check=true) -> W, A      # jobz = 'V'
+    syevj!(A, W, V; uplo='U', tol=2*sqrt(size(A, 1))*eps(real(eltype(A))), max_sweeps=100, check=true) -> W, V
+
+Like [`syevd!`](@ref), but with the Jacobi method, to tolerance `tol` in at most
+`max_sweeps` sweeps. Throws a `LAPACKException` if the method does not converge. A
+tolerance of `eps(real(eltype(A)))` is out of reach for some small complex matrices.
+
+The second form writes the eigenvalues to `W`, and the eigenvectors to the `n×n` matrix
+`V`, unless it is empty. `V` can be `A` itself. Without `W` and `V`, they are allocated.
+
+Wraps `cusolverDn<t>syevj` (`heevj` for complex matrices).
+"""
+syevj!
 
 """
     syevjBatched!(jobz, uplo, A; tol=eps(real(eltype(A))), max_sweeps=100, check=true) -> W         # jobz = 'N'
