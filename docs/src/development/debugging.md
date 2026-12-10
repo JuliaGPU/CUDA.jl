@@ -9,8 +9,10 @@ programming language and its tools within GPU kernels.
 ## Adding output statements
 
 The easiest, and often reasonably effective way to debug GPU code is to visualize
-intermediary computations using output functions. CUDA.jl provides several macros that
-facilitate this style of debugging:
+intermediary computations using output functions. Kernels can call `print`, `println` and
+`show` to print text and values, which are formatted on the host (see [Standard
+output](@ref)). CUDA.jl also provides several macros that facilitate this style of
+debugging:
 
 - `@cushow` (like `@show`): to visualize an expression, its result, and return that value.
   This makes it easy to wrap expressions without disturbing their execution.
