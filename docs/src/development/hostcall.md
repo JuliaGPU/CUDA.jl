@@ -3,7 +3,8 @@
 CUDA.jl kernels can call Julia functions on the host with [`@hostcall`](@ref). This is meant
 for uncommon control paths, such as reporting progress or asking the host for a resource:
 every call crosses the CPU–GPU interconnect and is handled by a single host thread, so it
-is no way to transfer bulk data.
+is no way to transfer bulk data. `print`, `println` and `show` in kernels are asynchronous
+host calls too (see [Standard output](@ref)).
 
 ```julia
 const DATA = rand(Float32, 64)

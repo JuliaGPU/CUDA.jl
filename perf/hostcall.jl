@@ -33,3 +33,12 @@ function hostcall_async_kernel(out)
 end
 group["async_1warp"] = @async_benchmarkable @cuda threads=32 hostcall_async_kernel($out1)
 group["async_512warps"] = @async_benchmarkable @cuda threads=256 blocks=64 hostcall_async_kernel($out512)
+
+# `println` in kernels: one line per thread, formatted on the host (output discarded)
+function hostcall_print_kernel()
+    println("thread ", threadIdx().x, " of ", blockDim().x)
+    return
+end
+group["print_1warp"] = @benchmarkable redirect_stdout(devnull) do
+    CUDA.@sync blocking=true @cuda threads=32 hostcall_print_kernel()
+end
