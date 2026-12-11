@@ -837,8 +837,8 @@ lo = similar(c); hi = similar(c)
 ```
 
 !!! note
-  The WMMA instructions don't take advantage of [memory swizzling](https://leimao.github.io/blog/CUDA-Shared-Memory-Swizzling/).
-  The custom load/store operations for WMMA don't allow the programmer to control *how* data is loaded,
-  so register bank conflicts can only be reduced, but not entirely eliminated. In general, using the PTX
-  instructions [`mma.sync`](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#warp-level-matrix-instructions-mma)
-   and friends are preferred, as they give the programmer finer control over the memory access pattern.
+    WMMA's load and store operations give limited control over how shared memory is accessed,
+    which makes bank conflicts hard to avoid. For tensor-core code where
+    performance matters, consider [cuTile.jl](https://github.com/JuliaGPU/cuTile.jl), which
+    compiles tile-based kernels and maps their matrix multiplications onto the tensor cores
+    automatically.
