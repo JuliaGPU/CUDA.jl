@@ -168,7 +168,9 @@ end
 #
 # copied from Base because we don't support its global tables
 
-# a hacky method of exposing constant tables as constant GPU memory
+# expose Random's lookup tables as read-only module data. they live in global memory, not
+# constant memory: threads of a warp can read different entries, which constant memory
+# serializes.
 #
 # the table is identified by its name in Random, and not captured, so that this generator
 # is compiled only once (see `generate_llvmcall`)
@@ -177,16 +179,18 @@ function emit_constant_array(builder, table::Val, T::Type)
     name = typeof(table).parameters[1]::Symbol
     data = getfield(Random, name)::AbstractArray
     T_val = convert(LLVMType, T)
-    T_ptr = convert(LLVMType, LLVMPtr{T,AS.Constant})
+    T_ptr = convert(LLVMType, LLVMPtr{T,AS.Global})
 
-    # create a global memory global variable
     # TODO: global_var alignment?
     T_global = LLVM.ArrayType(T_val, length(data))
-    # XXX: why can't we use a single name like emit_shmem
-    gv = GlobalVariable(current_module(builder), T_global, "gpu_$(name)_data", AS.Constant)
+    # every call site links in its own, identical definition of the table. ODR linkage lets
+    # the linker keep a single one; internal definitions would be renamed apart and kept,
+    # as LLVM's ConstantMerge skips globals outside address space 0.
+    gv = GlobalVariable(current_module(builder), T_global, "gpu_$(name)_data", AS.Global)
     gv.alignment = 16
-    gv.linkage = LLVM.Linkage.Internal
+    gv.linkage = LLVM.Linkage.LinkOnceODR
     gv.initializer = ConstantArray(data)
+    gv.constant = true
 
     ptr = gep!(builder, T_global, gv, [ConstantInt(0), ConstantInt(0)])
     bitcast!(builder, ptr, T_ptr)
@@ -196,9 +200,9 @@ for var in [:ke, :we, :fe]
     val = getfield(Random, var)
     T = eltype(val)
     gpu_var = Symbol("gpu_$var")
-    arr_typ = :(CuDeviceArray{$T,$(ndims(val)),AS.Constant})
+    arr_typ = :(CuDeviceArray{$T,$(ndims(val)),AS.Global})
     @eval @inline @generated function $gpu_var()
-        ptr = generate_llvmcall(emit_constant_array, LLVMPtr{$T,AS.Constant},
+        ptr = generate_llvmcall(emit_constant_array, LLVMPtr{$T,AS.Global},
                                 Tuple{Val{$(QuoteNode(var))}, Type{$T}},
                                 Val($(QuoteNode(var))), $T)
         Expr(:call, $arr_typ, ptr, $(size(val)))
