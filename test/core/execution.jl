@@ -1251,6 +1251,12 @@ end
     k_spilled(out, x, idx; threads=4)
     @test Array(out) == Int32[1, 640, 1279, 1280]
 
+    # compiling such a kernel reports which arguments are passed through memory
+    read_last(out, x) = (out[1] = x[end]; return)
+    @test_logs (:debug, r"passes 1 of its arguments through device memory(.|\n)*argument 2 \(NTuple\{1280, Int32\}\): 5\.000 KiB") min_level=Base.CoreLogging.Debug match_mode=:any begin
+        @cuda launch=false kernel_param_budget=4096 read_last(out, x)
+    end
+
     # several spilled arguments, around ones that aren't passed, and in the callable
     function multiple(out, a, ::Val{N}, b) where {N}
         i = threadIdx().x

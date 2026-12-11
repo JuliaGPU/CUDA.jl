@@ -73,7 +73,7 @@ deprecated (see *Deprecations* below).
 - Kernels can take arguments larger than the parameter space of a launch (4 KiB, or
   32764 bytes from compute capability 7.0 with PTX ISA 8.1): as few as needed, preferably
   the largest, are passed through device memory, which every launch uploads, instead of
-  raising an error
+  raising an error. `JULIA_DEBUG=CUDACore` reports which ones when compiling a kernel
   ([#2119](https://github.com/JuliaGPU/CUDA.jl/issues/2119)).
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass

@@ -481,6 +481,20 @@ end
     error(msg)
 end
 
+# tell users (with `JULIA_DEBUG=CUDACore`) which arguments a kernel takes through device
+# memory, as every launch of it then allocates and uploads a copy of them
+@noinline function log_param_spill(@nospecialize(job::CompilerJob),
+                                   plan::GPUCompiler.ParamSpillPlan)
+    types = Base.unwrap_unionall(job.source.specTypes).parameters
+    lines = map(plan.spilled) do param
+        what = param.position == 1 ? "the function" : "argument $(param.position - 1)"
+        how = param.copied ? ", which the kernel copies to the stack" : ""
+        "  - $what ($(types[param.position])): $(Base.format_bytes(param.size))$how"
+    end
+    @debug """Kernel $(job.source) passes $(length(plan.spilled)) of its arguments through device memory, as they don't fit in $(Base.format_bytes(job.config.kernel_param_budget)) of parameters:
+              $(join(lines, '\n'))""" _group=:CUDA
+end
+
 # assemble PTX code into a cubin, linking the device runtime if needed. this only runs
 # external tools on private temporary files, so it does not need `cufunction_lock`.
 function assemble(@nospecialize(job::CompilerJob), asm::String, needs_cudadevrt::Bool)
@@ -682,6 +696,7 @@ end
         # (kernels that fit their parameter budget take all arguments by value)
         plan = ptx.param_spill
         res.param_spill = plan === nothing || isempty(plan.spilled) ? nothing : plan
+        res.param_spill === nothing || log_param_spill(job, res.param_spill)
         res.image = image
         return res
     finally
