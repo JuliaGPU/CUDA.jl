@@ -118,6 +118,16 @@ end
         wmma_bf16_kernel, Tuple{typeof(CUDA.cudaconvert(outbf16))};
         arch=sm"72")
 
+    outf64 = CUDA.zeros(Float64, 8 * 8)
+    function wmma_f64_kernel(out)
+        CUDA.WMMA.llvm_wmma_load_a_col_m8n8k4_global_stride_f64(
+            pointer(out), Int32(8))
+        return
+    end
+    @test_throws "requires compute capability 8.0" compile_kernel(
+        wmma_f64_kernel, Tuple{typeof(CUDA.cudaconvert(outf64))};
+        arch=sm"75")
+
     # the remaining checks compile for sm_80, which requires a toolchain that can target
     # it (CUDA 11.0+); older toolkits reject the architecture before the check fires.
     if v"8.0" in CUDACore.ptxas_compat().cap

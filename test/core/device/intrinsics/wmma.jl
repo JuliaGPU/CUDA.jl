@@ -4,539 +4,312 @@ using CUDA.WMMA
 
 using BFloat16s: BFloat16
 
+using Core: LLVMPtr
+
 # Julia 1.11's LLVM can't select vectorized BFloat16 conversions when targeting a CPU with
 # AVX512-BF16 (Zen 4+, Cooper Lake, Sapphire Rapids), aborting the process when compiling
 # host code like `Float32.(::Array{BFloat16})`. Worked around in 1.12.7 (JuliaLang/julia#62676).
 const host_bf16_broken = v"1.11" <= VERSION < v"1.12" && Sys.ARCH === :x86_64 &&
     Base.BinaryPlatforms.CPUID.test_cpu_feature(Base.BinaryPlatforms.CPUID.JL_X86_avx512bf16)
 
-map_ptx_to_jl_frag = Dict(
-                            "u8"  => reinterpret(Int32, UInt8(42) * ones(UInt8, 4))[1],
-                            "s8"  => reinterpret(Int32, UInt8(42) * ones(UInt8, 4))[1],
-                            "u32" => UInt32(42),
-                            "s32" => Int32(42),
-                            "f16" => ntuple(i -> VecElement{Float16}(42), 2),
-                            "bf16" => reinterpret(UInt32, fill(BFloat16(42), 2))[1],
-                            "f32" => Float32(42),
-                            "f64" => Float64(42)
-                            )
-# Return specific matrix shape given operation configuration
-function get_array_shape(mat, mnk, layout)
-    if !(mat in ["a","b","c","d"])
-        error("Invalid matrix type: $mat")
-    end
-    if !(layout in ["col", "row"])
-        error("Invalid layout: $layout")
-    end
-    # For C and D matrices
-    shape = (mnk[1], mnk[2])
-    if mat == "a" # MxK
-        shape = (mnk[1], mnk[3])
-    elseif mat == "b" # KxN
-        shape = (mnk[3], mnk[2])
-    end
-    return layout=="col" ? shape : reverse(shape)
+# The operations the WMMA module provides, written out independently of its implementation
+# (they mirror LLVM's NVVM_MMA_OPS.all_wmma_ops). The tests derive the names of the
+# wrappers from this, so it doubles as the list of names that must keep working.
+const cube = [(16, 16, 16), (32, 8, 16), (8, 32, 16)]
+const wmma_ops = [
+    (shapes=cube,        ab=["f16"],      c=["f16", "f32"], d=["f16", "f32"], cap=v"7.0"),
+    (shapes=cube,        ab=["s8", "u8"], c=["s32"],        d=["s32"],        cap=v"7.2"),
+    (shapes=cube,        ab=["bf16"],     c=["f32"],        d=["f32"],        cap=v"8.0"),
+    (shapes=[(8, 8, 4)], ab=["f64"],      c=["f64"],        d=["f64"],        cap=v"8.0"),
+]
+
+const element_type = Dict("f16" => Float16, "bf16" => BFloat16, "f32" => Float32,
+                          "f64" => Float64, "s8" => Int8, "u8" => UInt8, "s32" => Int32)
+
+# the type of the registers the wrappers take and return
+const register_type = Dict("f16" => NTuple{2, VecElement{Float16}}, "bf16" => UInt32,
+                           "s8" => UInt32, "u8" => UInt32, "s32" => Int32,
+                           "f32" => Float32, "f64" => Float64)
+
+geometry((M, N, K)) = "m$(M)n$(N)k$(K)"
+
+# the dimensions of each matrix of an M×N×K operation
+dims(mat, (M, N, K)) = mat == "a" ? (M, K) : mat == "b" ? (K, N) : (M, N)
+
+# the number of elements of a matrix that each thread of the warp holds; every thread holds
+# 16 elements of f16 inputs, whatever the shape
+fragment_length(mat, ptx, shape) =
+    ptx == "f16" && mat in ("a", "b") ? 16 : prod(dims(mat, shape)) ÷ 32
+
+register_count(mat, ptx, shape) =
+    fragment_length(mat, ptx, shape) * sizeof(element_type[ptx]) ÷ sizeof(register_type[ptx])
+
+# the fragments that can be loaded (a, b, c) or stored (d), with the capability they require
+const fragments = Dict{Tuple{String, NTuple{3, Int}, String}, VersionNumber}()
+for op in wmma_ops, shape in op.shapes,
+    (mat, types) in ("a" => op.ab, "b" => op.ab, "c" => op.c, "d" => op.d), ptx in types
+    key = (mat, shape, ptx)
+    fragments[key] = min(get(fragments, key, op.cap), op.cap)
 end
+
+# Launch `kernel` if the device supports `cap`. Otherwise compile it (through ptxas) for the
+# oldest architecture that supports it and the toolkit can target, so that every wrapper is
+# checked against LLVM's definition of its intrinsic, whatever the device.
+function launch_or_compile(kernel, args, cap)
+    if capability(device()) >= cap
+        @cuda threads=32 kernel(args...)
+        return true
+    end
+    arch = max(cap, minimum(CUDACore.ptxas_compat().cap))
+    tt = Tuple{map(Core.Typeof ∘ cudaconvert, args)...}
+    config = CUDACore.compiler_config(device(); arch)
+    CUDACore.compile(CUDACore.CompilerJob(CUDACore.methodinstance(typeof(kernel), tt), config))
+    return false
+end
+
+# the shape of a matrix in memory, and its leading dimension
+stored_dims(layout, (rows, cols)) = layout == "col" ? (rows, cols) : (cols, rows)
+
+# the wrappers for the generic, global and shared address spaces, which must be exported
+function wrappers(prefix, suffix)
+    names = [Symbol(prefix, addr_space, suffix) for addr_space in ("", "_global", "_shared")]
+    @test all(name -> Base.isexported(WMMA, name), names)
+    return getfield.(Ref(WMMA), names)
+end
+
+pointers(x) = (reinterpret(LLVMPtr{eltype(x), AS.Generic}, pointer(x)),
+               reinterpret(LLVMPtr{eltype(x), AS.Global}, pointer(x)))
+
+# Load a matrix with the three wrappers, which must return the same registers of the
+# expected type. Only the global one is checked numerically, by the MMA tests.
+function load_kernel(load_generic, load_global, load_shared, generic_ptr, global_ptr, result,
+                     ::Type{R}, ::Val{n}, ::Val{dims}) where {R, n, dims}
+    buf = CuStaticSharedArray(eltype(global_ptr), dims)
+    for i in laneid():32:prod(dims)
+        @inbounds buf[i] = unsafe_load(global_ptr, i)
+    end
+    sync_warp()
+    # all lanes have to execute every load, so compare afterwards
+    data = load_global(global_ptr, dims[1])
+    generic_data = load_generic(generic_ptr, dims[1])
+    shared_data = load_shared(pointer(buf), dims[1])
+    @inbounds result[laneid()] = data isa NTuple{n, R} && generic_data === data && shared_data === data
+    return
+end
+
+# Store the same registers with the three wrappers.
+function store_kernel(store_generic, store_global, store_shared, generic_ptr, global_ptr, output,
+                      data, ::Val{dims}) where {dims}
+    buf = CuStaticSharedArray(eltype(output), dims)
+    store_generic(generic_ptr, data, dims[1])
+    store_global(global_ptr, data, dims[1])
+    store_shared(pointer(buf), data, dims[1])
+    sync_warp()
+    for i in laneid():32:prod(dims)
+        @inbounds output[i] = buf[i]
+    end
+    return
+end
+
+# random bit patterns, which (unlike converting values) also works for BFloat16 on hosts
+# where Julia can't convert to it
+random_bits(T, sz) = collect(reinterpret(T, rand(Dict(1 => UInt8, 2 => UInt16, 4 => UInt32, 8 => UInt64)[sizeof(T)], sz)))
+
 ################################################################################
 
 @testset "LLVM intrinsics" begin
-    @testset "llvm_wmma_load" begin
-        @testset "$(mat)_$(layout)_m$(mnk[1])n$(mnk[2])k$(mnk[3])$(addr_space)_$(elem_type)" for op in CUDA.WMMA.all_ldst_ops,
-            layout in ["row", "col"],
-            mnk in op[1],
-            mat in op[2],
-            elem_type in op[3],
-            addr_space in ["", "_global", "_shared"],
-            stride in ["stride"]
+    @testset "llvm_wmma_load_$(mat)_$(layout)_$(geometry(shape))_*_stride_$(ptx)" for
+            ((mat, shape, ptx), cap) in sort(collect(fragments)),
+            layout in ["row", "col"]
+        mat == "d" && continue
+        funcs = wrappers("llvm_wmma_load_$(mat)_$(layout)_$(geometry(shape))", "_stride_$(ptx)")
+        sz = stored_dims(layout, dims(mat, shape))
 
-            if mat == "d"
-                continue
-            end
-
-            # Skip integer WMMA on older devices
-            if capability(device()) < v"7.2" && (startswith(elem_type, "s") ||
-                                                 startswith(elem_type, "u"))
-                continue
-            end
-            # Skip BFloat16 WMMA on pre-Ampere devices, or when the host can't verify it
-            if (capability(device()) < v"8.0" || host_bf16_broken) && elem_type == "bf16"
-                continue
-            end
-            # Skip Float64 WMMA (m8n8k4) on pre-Ampere devices
-            if capability(device()) < v"8.0" && elem_type == "f64"
-                continue
-            end
-
-            shape = CUDA.WMMA.get_hl_shape(mnk[1], mnk[2], mnk[3])
-
-            # Type-dependent variables
-            array_ty = CUDA.WMMA.map_ptx_to_jl_array[elem_type]
-            expected = map_ptx_to_jl_frag[elem_type]
-
-            # Address-space dependent variables
-            do_shared_test = (addr_space == "_shared")
-
-            # Get the function name
-            func = Symbol("llvm_wmma_load_$(mat)_$(layout)_$(shape)$(addr_space)_stride_$(elem_type)")
-
-            input_shape = get_array_shape(mat, mnk, layout)
-            input       = array_ty(42) * ones(array_ty, input_shape)
-            input_dev   = CuArray(input)
-            result      = Array{Bool}(undef, 1)
-            result_dev  = CuArray(result)
-
-            @eval @inbounds function kernel(input_ptr, result_dev)
-                if $do_shared_test
-                    input_shared = CuStaticSharedArray($array_ty, $(input_shape[1] * input_shape[2]))
-                    fill!(input_shared, 42)
-
-                    data = $func(pointer(input_shared), $(input_shape[1]))
-                else
-                    data = $func(input_ptr, $(input_shape[1]))
-                end
-                result_dev[1] = all(val -> val == $expected, data)
-
-                return
-            end
-
-            # FIXME: make the intrinsics dispatch on the address-space
-            #        (but how to test AS.Generic then, since CuArray adapts to a global ptr?)
-            input_ptr = if addr_space == ""
-                reinterpret(Core.LLVMPtr{array_ty,AS.Generic}, pointer(input_dev))
-            elseif addr_space == "_global"
-                reinterpret(Core.LLVMPtr{array_ty,AS.Global}, pointer(input_dev))
-            else
-                nothing
-            end
-
-            @cuda threads=32 kernel(input_ptr, result_dev)
-            @test all(Array(result_dev))
+        input = CuArray(random_bits(element_type[ptx], sz))
+        result = CUDA.zeros(Bool, 32)
+        args = (funcs..., pointers(input)..., result,
+                register_type[ptx], Val(register_count(mat, ptx, shape)), Val(sz))
+        if GC.@preserve input launch_or_compile(load_kernel, args, cap)
+            @test all(Array(result))
         end
     end
 
-    @testset "llvm_wmma_store" begin
-       @testset "$(mat)_$(layout)_m$(mnk[1])n$(mnk[2])k$(mnk[3])$(addr_space)_$(elem_type)" for ops in CUDA.WMMA.all_ldst_ops,
-            layout in ["row", "col"],
-            mat in ops[2],
-            mnk in ops[1],
-            elem_type in ops[3],
-            addr_space in ["", "_global", "_shared"],
-            stride in ["stride"]
+    @testset "llvm_wmma_store_d_$(layout)_$(geometry(shape))_*_stride_$(ptx)" for
+            ((mat, shape, ptx), cap) in sort(collect(fragments)),
+            layout in ["row", "col"]
+        mat == "d" || continue
+        funcs = wrappers("llvm_wmma_store_d_$(layout)_$(geometry(shape))", "_stride_$(ptx)")
+        T = element_type[ptx]
+        sz = stored_dims(layout, dims(mat, shape))
+        n = fragment_length(mat, ptx, shape)
+        data = Tuple(reinterpret(register_type[ptx], T.(1:n)))
 
-            # Skip all but d matrices
-            if mat != "d"
-                continue
-            end
-
-            # Skip integer WMMA on older devices
-            if capability(device()) < v"7.2" && (startswith(elem_type, "s") ||
-                                                 startswith(elem_type, "u"))
-                continue
-            end
-            # Skip BFloat16 WMMA on pre-Ampere devices, or when the host can't verify it
-            if (capability(device()) < v"8.0" || host_bf16_broken) && elem_type == "bf16"
-                continue
-            end
-            # Skip Float64 WMMA (m8n8k4) on pre-Ampere devices
-            if capability(device()) < v"8.0" && elem_type == "f64"
-                continue
-            end
-
-            shape = CUDA.WMMA.get_hl_shape(mnk[1], mnk[2], mnk[3])
-
-            # Type-dependent variables
-            array_ty = CUDA.WMMA.map_ptx_to_jl_array[elem_type]
-            data = elem_type == "f16" ? ntuple(i -> ntuple(j -> VecElement{Float16}(42), 2), 4) : ntuple(i -> 42, 8)
-
-            # Get the function name
-            func = Symbol("llvm_wmma_store_$(mat)_$(layout)_$(shape)$(addr_space)_stride_$(elem_type)")
-
-            # Address-space dependent variables
-            do_shared_test = (addr_space == "_shared")
-
-            output_shape = get_array_shape(mat, mnk, layout)
-            output     = Array{array_ty}(undef, output_shape)
-            output_dev = CuArray(output)
-
-            @eval function kernel(output_dev, output_ptr)
-                if $do_shared_test
-                    shared_mem = CuStaticSharedArray($array_ty, $(output_shape[1]*output_shape[2]))
-                    $func(pointer(shared_mem), $data, $(output_shape[1]))
-
-                    for i = 1:$(output_shape[1]*output_shape[2])
-                        @inbounds output_dev[i] = shared_mem[i]
-                    end
-                else
-                    $func(output_ptr, $data, $(output_shape[1]))
-                end
-
-                return
-            end
-
-            # FIXME: make the intrinsics dispatch on the address-space
-            #        (but how to test AS.Generic then, since CuArray adapts to a global ptr?)
-            output_ptr = if addr_space == ""
-                reinterpret(Core.LLVMPtr{array_ty,AS.Generic}, pointer(output_dev))
-            elseif addr_space == "_global"
-                reinterpret(Core.LLVMPtr{array_ty,AS.Global}, pointer(output_dev))
-            else
-                nothing
-            end
-
-            @cuda threads=32 kernel(output_dev, output_ptr)
-            @test all(Array(output_dev) .== 42.0)
+        generic_out, global_out, shared_out = CUDA.zeros(T, sz), CUDA.zeros(T, sz), CUDA.zeros(T, sz)
+        args = (funcs..., pointers(generic_out)[1], pointers(global_out)[2], shared_out, data, Val(sz))
+        if launch_or_compile(store_kernel, args, cap)
+            # every thread stores the same elements, so each of them shows up
+            @test sort(unique(Array(global_out))) == T.(1:n)
+            @test Array(generic_out) == Array(global_out) == Array(shared_out)
         end
     end
-    @testset "llvm_wmma_mma" begin
-        @testset "$(a_layout)_$(b_layout)_m$(mnk[1])n$(mnk[2])k$(mnk[3]), a/b: $(ab_elem_type), d: $(d_elem_type) c: $(c_elem_type)" for ops in CUDA.WMMA.all_wmma_ops,
-            a_layout in ["row", "col"],
-            b_layout in ["row", "col"],
-            mnk in ops[1],
-            ab_elem_type in ops[2],
-            d_elem_type in ops[4],
-            c_elem_type in ops[3]
 
-            # Skip integer WMMA on older devices
-            if capability(device()) < v"7.2" && (startswith(ab_elem_type, "s") ||
-                                                 startswith(ab_elem_type, "u"))
-                continue
-            end
-            # Skip BFloat16 WMMA on pre-Ampere devices, or when the host can't verify it
-            if (capability(device()) < v"8.0" || host_bf16_broken) && ab_elem_type == "bf16"
-                continue
-            end
-            # Skip Float64 WMMA (m8n8k4) on pre-Ampere devices
-            if capability(device()) < v"8.0" && ab_elem_type == "f64"
-                continue
-            end
+    @testset "llvm_wmma_mma_$(a_layout)_$(b_layout)_$(geometry(shape)), a/b: $ab, c: $c, d: $d$(rnd)" for
+            op in wmma_ops, shape in op.shapes, ab in op.ab, c in op.c, d in op.d,
+            a_layout in ["row", "col"], b_layout in ["row", "col"],
+            rnd in (ab == "f64" ? ["_rn", "_rz", "_rm", "_rp"] : [""])
+        ab == "bf16" && host_bf16_broken && continue
+        g = geometry(shape)
 
-            # Type-dependent variables
-            d_ty  = CUDA.WMMA.map_ptx_to_jl_array[d_elem_type]
-            c_ty  = CUDA.WMMA.map_ptx_to_jl_array[c_elem_type]
-            ab_ty = CUDA.WMMA.map_ptx_to_jl_array[ab_elem_type]
+        # f16 operations are named after the D and C types, the others after A and B, and
+        # f64 ones also after their rounding modifier (tested for direction further down)
+        name = (ab == "f16" ? "$(d)_$(c)" : ab) * rnd
+        mma_func = getfield(WMMA, Symbol("llvm_wmma_mma_$(a_layout)_$(b_layout)_$(g)_$name"))
+        lda_func = getfield(WMMA, Symbol("llvm_wmma_load_a_$(a_layout)_$(g)_global_stride_$ab"))
+        ldb_func = getfield(WMMA, Symbol("llvm_wmma_load_b_$(b_layout)_$(g)_global_stride_$ab"))
+        ldc_func = getfield(WMMA, Symbol("llvm_wmma_load_c_col_$(g)_global_stride_$c"))
+        std_func = getfield(WMMA, Symbol("llvm_wmma_store_d_col_$(g)_global_stride_$d"))
 
-            shape = CUDA.WMMA.get_hl_shape(mnk[1], mnk[2], mnk[3])
+        AB, C, D = element_type[ab], element_type[c], element_type[d]
+        a = rand(AB, dims("a", shape))
+        b = rand(AB, dims("b", shape))
+        c_mat = rand(C, dims("c", shape))
 
-            # Get the function names
-            lda_func = getfield(@__MODULE__, Symbol("llvm_wmma_load_a_$(a_layout)_$(shape)_global_stride_$(ab_elem_type)"))
-            ldb_func = getfield(@__MODULE__, Symbol("llvm_wmma_load_b_$(b_layout)_$(shape)_global_stride_$(ab_elem_type)"))
-            ldc_func = getfield(@__MODULE__, Symbol("llvm_wmma_load_c_col_$(shape)_global_stride_$(c_elem_type)"))
-            # Account for half and int/subint/bf16 mma different naming conventions
-            # Int/subint and bf16 mma functions are distinguished by the a/b element type,
-            # f64 ones by the rounding mode (the other modes are tested with the C-style API)
-            mma_sym = (d_ty == Int32 || ab_elem_type == "bf16") ? Symbol("llvm_wmma_mma_$(a_layout)_$(b_layout)_$(shape)_$(ab_elem_type)") :
-                      d_ty == Float64 ? Symbol("llvm_wmma_mma_$(a_layout)_$(b_layout)_$(shape)_f64_rn") :
-                                      Symbol("llvm_wmma_mma_$(a_layout)_$(b_layout)_$(shape)_$(d_elem_type)_$(c_elem_type)")
-            mma_func = getfield(@__MODULE__, mma_sym)
-            std_func = getfield(@__MODULE__, Symbol("llvm_wmma_store_d_col_$(shape)_global_stride_$(d_elem_type)"))
-
-            a_shape   = get_array_shape("a", mnk, a_layout)
-            a         = rand(ab_ty, a_shape)
-            a_dev     = CuArray(a)
-            b_shape   = get_array_shape("b", mnk, b_layout)
-            b         = rand(ab_ty, b_shape)
-            b_dev     = CuArray(b)
-            cd_shape  = get_array_shape("c", mnk, "col")
-            c         = rand(c_ty, cd_shape)
-            c_dev     = CuArray(c)
-
-            # Reserve space for result
-            d     = Array{d_ty}(undef, cd_shape)
-            d_dev = CuArray(d)
-
-            # Matrix MAC kernel (D = A * B + C)
-            function kernel(a_dev, b_dev, c_dev, d_dev)
-                a_frag = lda_func(pointer(a_dev), a_shape[1])
-                b_frag = ldb_func(pointer(b_dev), b_shape[1])
-                c_frag = ldc_func(pointer(c_dev), cd_shape[1])
-
-                d_frag = mma_func(a_frag, b_frag, c_frag)
-
-                std_func(pointer(d_dev), d_frag, cd_shape[1])
-                return
-            end
-
-            @cuda threads=32 kernel(a_dev, b_dev, c_dev, d_dev)
-
-            new_a = (a_layout == "col" ? a : transpose(a))
-            new_b = (b_layout == "col" ? b : transpose(b))
-            # Alter test depending on a/b element Type
-            if ab_ty == Float16
-                @test new_a * new_b + c ≈ Array(d_dev) rtol=Base.rtoldefault(Float16)
-            elseif ab_ty == BFloat16
-                @test Float32.(new_a) * Float32.(new_b) + c ≈ Array(d_dev) rtol=Base.rtoldefault(BFloat16)
-            elseif ab_ty == Float64
-                @test new_a * new_b + c ≈ Array(d_dev)
-            else # Cast a and b to prevent UInt8 rollover of resultant data
-                @test Int32.(new_a) * Int32.(new_b) + c == Array(d_dev)
-            end
-        end
-    end
-end
-
-################################################################################
-
-@testset "Flattening/unflattening" begin
-    @testset "Flattening" begin
-        @test WMMA.flatten(5)                                                                  == (5,)
-        @test WMMA.flatten(5.0)                                                                == (5.0,)
-        @test WMMA.flatten(VecElement{Float16}(5))                                             == (Float16(5),)
-        @test WMMA.flatten(ntuple(i -> i, 8))                                                  == ntuple(i -> i, 8)
-        @test WMMA.flatten(ntuple(i -> VecElement{Float16}(i), 8))                             == ntuple(i -> Float16(i), 8)
-        @test WMMA.flatten(ntuple(i -> ntuple(j -> (i-1) * 2 + j, 2), 8))                      == ntuple(i -> i, 2 * 8)
-        @test WMMA.flatten(ntuple(i -> ntuple(j -> VecElement{Float16}((i-1) * 2 + j), 2), 8)) == ntuple(i -> Float16(i), 2 * 8)
-    end
-
-    @testset "Unflattening" begin
-        @test WMMA.unflatten(Int64, (5,))                                                               == 5
-        @test WMMA.unflatten(Float64, (5.0,))                                                           == 5.0
-        @test WMMA.unflatten(VecElement{Float16}, (Float16(5),))                                        == VecElement{Float16}(5)
-        @test WMMA.unflatten(NTuple{8, Int64}, ntuple(i -> i, 8))                                       == ntuple(i -> i, 8)
-        @test WMMA.unflatten(NTuple{8, VecElement{Float16}}, ntuple(i -> Float16(i), 8))                == ntuple(i -> VecElement{Float16}(i), 8)
-        @test WMMA.unflatten(NTuple{8, NTuple{2, Int64}}, ntuple(i -> i, 2 * 8))                        == ntuple(i -> ntuple(j -> (i-1) * 2 + j, 2), 8)
-        @test WMMA.unflatten(NTuple{8, NTuple{2, VecElement{Float16}}}, ntuple(i -> Float16(i), 2 * 8)) == ntuple(i -> ntuple(j -> VecElement{Float16}((i-1) * 2 + j), 2), 8)
-    end
-
-    host_bf16_broken || @testset "BFloat16 packing/unpacking" begin
-        bf_vals = ntuple(i -> BFloat16(i), 8)
-        packed = WMMA.unflatten_bf16(bf_vals)
-        @test length(packed) == 4
-        unpacked = WMMA.flatten_bf16(packed)
-        @test unpacked == bf_vals
-    end
-end
-
-################################################################################
-
-@testset "Broadcasting over fragments: size=$sz, type=$ty" for sz = [1, 2, 5],
-        ty = (host_bf16_broken ? [Float16, Float32] : [Float16, Float32, BFloat16])
-        @test ty(5) .* Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> ty(i), sz)) == Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> ty(5 * i), sz))
-        @test ty(5) .+ Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> ty(i), sz)) == Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> ty(5 + i), sz))
-end
-
-################################################################################
-
-@testset "CUDA C-style API" begin
-    @testset "$(do_mac ? "MAC" : "MUL"): A: $a_layout, B: $b_layout, C: $c_layout, D: $d_layout, C type: $c_type, D type: $d_type" for a_layout in [ColMajor, RowMajor],
-        b_layout in [ColMajor, RowMajor],
-        c_layout in [ColMajor, RowMajor],
-        d_layout in [ColMajor, RowMajor],
-        c_type in [Float16, Float32],
-        d_type in [Float16, Float32],
-        do_mac in [true, false]
-
-        a     = rand(Float16, (16, 16))
-        b     = rand(Float16, (16, 16))
-        c     = rand(c_type, (16, 16))
-        d     = Array{d_type}(undef, (16, 16))
-
-        a_dev = CuArray(a)
-        b_dev = CuArray(b)
-        c_dev = CuArray(c)
-        d_dev = CuArray(d)
-
-        alpha = rand(Float16)
-        beta  = rand(c_type)
-
-        @eval function kernel(a_dev, b_dev, c_dev, d_dev, alpha, beta)
-            conf = Config{16, 16, 16, $d_type}
-
-            a_frag = load_a(pointer(a_dev), 16, $a_layout, conf)
-            b_frag = load_b(pointer(b_dev), 16, $b_layout, conf)
-
-            if $do_mac
-                c_frag = load_c(pointer(c_dev), 16, $c_layout, conf)
-            else
-                c_frag = fill_c($c_type(0), conf)
-            end
-
-            a_frag = alpha .* a_frag
-            c_frag = beta .* c_frag
-
-            d_frag = mma(a_frag, b_frag, c_frag, conf)
-
-            store_d(pointer(d_dev), d_frag, 16, $d_layout, conf)
-
+        function kernel(a_dev, b_dev, c_dev, d_dev)
+            a_frag = lda_func(pointer(a_dev), size(a_dev, 1))
+            b_frag = ldb_func(pointer(b_dev), size(b_dev, 1))
+            c_frag = ldc_func(pointer(c_dev), size(c_dev, 1))
+            d_frag = mma_func(a_frag, b_frag, c_frag)
+            std_func(pointer(d_dev), d_frag, size(d_dev, 1))
             return
         end
 
-        @cuda threads=32 kernel(a_dev, b_dev, c_dev, d_dev, alpha, beta)
-        d = Array(d_dev)
-
-        new_a = (a_layout == ColMajor) ? a : transpose(a)
-        new_b = (b_layout == ColMajor) ? b : transpose(b)
-        new_c = (c_layout == ColMajor) ? c : transpose(c)
-        new_d = (d_layout == ColMajor) ? d : transpose(d)
-
-        if do_mac
-            @test alpha * new_a * new_b + beta * new_c ≈ new_d rtol=Base.rtoldefault(Float16)
+        a_dev = CuArray(a_layout == "col" ? a : collect(transpose(a)))
+        b_dev = CuArray(b_layout == "col" ? b : collect(transpose(b)))
+        d_dev = CUDA.zeros(D, dims("d", shape))
+        launch_or_compile(kernel, (a_dev, b_dev, CuArray(c_mat), d_dev), op.cap) || continue
+        if AB <: Integer
+            # widen to prevent the 8-bit inputs from overflowing
+            @test Int32.(a) * Int32.(b) + c_mat == Array(d_dev)
         else
-            @test alpha * new_a * new_b ≈ new_d rtol=Base.rtoldefault(Float16)
+            @test Float64.(a) * Float64.(b) + Float64.(c_mat) ≈ Array(d_dev) rtol=Base.rtoldefault(AB)
         end
     end
-
 end
 
 ################################################################################
 
-if capability(device()) >= v"8.0" && !host_bf16_broken
-@testset "CUDA C-style API (BFloat16)" begin
-    @testset "$(do_mac ? "MAC" : "MUL"): A: $a_layout, B: $b_layout, C: $c_layout, D: $d_layout" for a_layout in [ColMajor, RowMajor],
-        b_layout in [ColMajor, RowMajor],
-        c_layout in [ColMajor, RowMajor],
-        d_layout in [ColMajor, RowMajor],
-        do_mac in [true, false]
+@testset "Fragments" begin
+    @testset "broadcasting: size=$sz, type=$ty" for sz = [1, 2, 5],
+            ty = (host_bf16_broken ? [Float16, Float32] : [Float16, Float32, BFloat16])
+        frag = Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> ty(i), sz))
+        @test ty(5) .* frag == Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> ty(5 * i), sz))
+        @test ty(5) .+ frag == Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> ty(5 + i), sz))
+        @test .-frag == Fragment{16, 16, 16, sz, ty, RowMajor, MatrixA}(ntuple(i -> -ty(i), sz))
+    end
 
-        a     = rand(BFloat16, (16, 16))
-        b     = rand(BFloat16, (16, 16))
-        c     = rand(Float32, (16, 16))
-        d     = Array{Float32}(undef, (16, 16))
+    @testset "indexing" begin
+        frag = Fragment{16, 16, 16, 3, Float32, RowMajor, MatrixA}((1f0, 2f0, 3f0))
+        @test frag[1] == 1f0
+        @test frag[end] == 3f0
+        @test frag.x == (1f0, 2f0, 3f0)
+    end
 
-        a_dev = CuArray(a)
-        b_dev = CuArray(b)
-        c_dev = CuArray(c)
-        d_dev = CuArray(d)
-
-        # Note: BFloat16 fragment broadcasting (alpha .* a_frag) requires native bf16
-        # scalar ops which aren't available on all architectures, so we skip scaling
-        @eval function kernel_bf16(a_dev, b_dev, c_dev, d_dev)
-            conf = Config{16, 16, 16, Float32}
-
-            a_frag = load_a(pointer(a_dev), 16, $a_layout, conf)
-            b_frag = load_b(pointer(b_dev), 16, $b_layout, conf)
-
-            if $do_mac
-                c_frag = load_c(pointer(c_dev), 16, $c_layout, conf)
-            else
-                c_frag = fill_c(Float32(0), conf)
-            end
-
-            d_frag = mma(a_frag, b_frag, c_frag, conf)
-
-            store_d(pointer(d_dev), d_frag, 16, $d_layout, conf)
-
-            return
-        end
-
-        @cuda threads=32 kernel_bf16(a_dev, b_dev, c_dev, d_dev)
-        d = Array(d_dev)
-
-        new_a = (a_layout == ColMajor) ? a : transpose(a)
-        new_b = (b_layout == ColMajor) ? b : transpose(b)
-        new_c = (c_layout == ColMajor) ? c : transpose(c)
-        new_d = (d_layout == ColMajor) ? d : transpose(d)
-
-        if do_mac
-            @test Float32.(new_a) * Float32.(new_b) + new_c ≈ new_d rtol=Base.rtoldefault(BFloat16)
-        else
-            @test Float32.(new_a) * Float32.(new_b) ≈ new_d rtol=Base.rtoldefault(BFloat16)
-        end
+    # GemmKernels spells out the types of these fragments
+    @testset "fill_c" begin
+        @test fill_c(Float32(1), Config{16, 16, 16, Float32}) ===
+              Fragment{16, 16, 16, 8, Float32, Unspecified, Accumulator}(ntuple(_ -> 1f0, 8))
+        @test fill_c(Float16(1), Config{32, 8, 16, Float16}) ===
+              Fragment{32, 8, 16, 8, Float16, Unspecified, Accumulator}(ntuple(_ -> Float16(1), 8))
+        @test fill_c(1.0, Config{8, 8, 4, Float64}) ===
+              Fragment{8, 8, 4, 2, Float64, Unspecified, Accumulator}((1.0, 1.0))
     end
 end
+
+################################################################################
+
+ld(::Type{ColMajor}, rows, cols) = rows
+ld(::Type{RowMajor}, rows, cols) = cols
+stored(::Type{ColMajor}, x) = x
+stored(::Type{RowMajor}, x) = collect(transpose(x))
+
+scale(::Nothing, frag) = frag
+scale(alpha, frag) = alpha .* frag
+
+# A and B are loaded with a configuration of their own element type: loads only look at the
+# shape of the configuration, and GPUInspector relies on that.
+function kernel_hl(a, b, c, d, lengths, alpha, beta, ::Type{Config{M, N, K, T}},
+                   ::Type{LA}, ::Type{LB}, ::Type{LC}, ::Type{LD},
+                   mac) where {M, N, K, T, LA, LB, LC, LD}
+    conf = Config{M, N, K, T}
+    a_frag = load_a(pointer(a), ld(LA, M, K), LA, Config{M, N, K, eltype(a)})
+    b_frag = load_b(pointer(b), ld(LB, K, N), LB, Config{M, N, K, eltype(b)})
+    c_frag = mac ? load_c(pointer(c), ld(LC, M, N), LC, conf) : fill_c(zero(eltype(c)), conf)
+    a_frag = scale(alpha, a_frag)
+    c_frag = scale(beta, c_frag)
+    d_frag = mma(a_frag, b_frag, c_frag, conf)
+    store_d(pointer(d), d_frag, ld(LD, M, N), LD, conf)
+    @inbounds lengths[1], lengths[2], lengths[3], lengths[4] =
+        length(a_frag.x), length(b_frag.x), length(c_frag.x), length(d_frag.x)
+    return
 end
 
-# BFloat16 fragment broadcasting requires native bf16 scalar ops (CC 8.9+)
-# On earlier architectures, frag[i] returns UInt32 (packed), causing type mismatch
-if capability(device()) >= v"8.9" && !host_bf16_broken
-@testset "CUDA C-style API (BFloat16 with scaling)" begin
-    @testset "$(do_mac ? "MAC" : "MUL"): A: $a_layout, B: $b_layout, C: $c_layout, D: $d_layout" for a_layout in [ColMajor, RowMajor],
-        b_layout in [ColMajor, RowMajor],
-        c_layout in [ColMajor, RowMajor],
-        d_layout in [ColMajor, RowMajor],
-        do_mac in [true, false]
+@testset "CUDA C-like API" begin
+    @testset "$(geometry(shape)), A/B: $ab, C: $c, D: $d, A: $LA, B: $LB" for
+            op in wmma_ops, shape in op.shapes, ab in op.ab, c in op.c, d in op.d,
+            LA in [ColMajor, RowMajor], LB in [ColMajor, RowMajor]
+        capability(device()) >= op.cap || continue
+        ab == "bf16" && host_bf16_broken && continue
+        # not supported by this API yet
+        ab in ("s8", "u8") && continue
+        # FIXME: BFloat16 fragments have the size of m16n16k16 ones, whatever the shape
+        ab == "bf16" && shape != (16, 16, 16) && continue
 
-        a     = rand(BFloat16, (16, 16))
-        b     = rand(BFloat16, (16, 16))
-        c     = rand(Float32, (16, 16))
-        d     = Array{Float32}(undef, (16, 16))
+        AB, C, D = element_type[ab], element_type[c], element_type[d]
+        M, N, K = shape
+        # C and D layouts only affect the load and store, so cycle them along instead of
+        # testing every combination, and alternate between loading C and filling it
+        LC, LD, mac = LA, LB, LA == LB
 
-        a_dev = CuArray(a)
-        b_dev = CuArray(b)
-        c_dev = CuArray(c)
-        d_dev = CuArray(d)
-
-        alpha = rand(BFloat16)
-        beta  = rand(Float32)
-
-        @eval function kernel_bf16_scaled(a_dev, b_dev, c_dev, d_dev, alpha, beta)
-            conf = Config{16, 16, 16, Float32}
-
-            a_frag = load_a(pointer(a_dev), 16, $a_layout, conf)
-            b_frag = load_b(pointer(b_dev), 16, $b_layout, conf)
-
-            if $do_mac
-                c_frag = load_c(pointer(c_dev), 16, $c_layout, conf)
-            else
-                c_frag = fill_c(Float32(0), conf)
-            end
-
-            a_frag = alpha .* a_frag
-            c_frag = beta .* c_frag
-
-            d_frag = mma(a_frag, b_frag, c_frag, conf)
-
-            store_d(pointer(d_dev), d_frag, 16, $d_layout, conf)
-
-            return
-        end
-
-        @cuda threads=32 kernel_bf16_scaled(a_dev, b_dev, c_dev, d_dev, alpha, beta)
-        d = Array(d_dev)
-
-        new_a = (a_layout == ColMajor) ? a : transpose(a)
-        new_b = (b_layout == ColMajor) ? b : transpose(b)
-        new_c = (c_layout == ColMajor) ? c : transpose(c)
-        new_d = (d_layout == ColMajor) ? d : transpose(d)
-
-        if do_mac
-            @test Float32(alpha) * Float32.(new_a) * Float32.(new_b) + beta * new_c ≈ new_d rtol=Base.rtoldefault(BFloat16)
+        a = rand(AB, (M, K))
+        b = rand(AB, (K, N))
+        c_mat = rand(C, (M, N))
+        # scaling BFloat16 fragments needs native BFloat16 arithmetic (compute capability 8.9)
+        alpha, beta = if AB == Float16 || (AB == BFloat16 && capability(device()) >= v"8.9")
+            rand(AB), rand(C)
         else
-            @test Float32(alpha) * Float32.(new_a) * Float32.(new_b) ≈ new_d rtol=Base.rtoldefault(BFloat16)
+            nothing, nothing
         end
+
+        d_dev = CUDA.zeros(D, (M, N))
+        lengths = CUDA.zeros(Int, 4)
+        @cuda threads=32 kernel_hl(CuArray(stored(LA, a)), CuArray(stored(LB, b)),
+                                   CuArray(stored(LC, c_mat)), d_dev, lengths, alpha, beta,
+                                   Config{M, N, K, D}, LA, LB, LC, LD, mac)
+        result = Array(d_dev)
+        if LD == RowMajor
+            result = permutedims(reshape(result, N, M))
+        end
+
+        α, β = alpha === nothing ? (1, 1) : (Float64(alpha), Float64(beta))
+        expected = α * Float64.(a) * Float64.(b)
+        if mac
+            expected += β * Float64.(c_mat)
+        end
+        @test expected ≈ result rtol=Base.rtoldefault(AB)
+        @test Array(lengths) == [fragment_length("a", ab, shape), fragment_length("b", ab, shape),
+                                 fragment_length("c", c, shape), fragment_length("d", d, shape)]
     end
-end
+
+    @testset "errors" begin
+        ptr = reinterpret(LLVMPtr{Float16, AS.Global}, C_NULL)
+        @test_throws Exception load_a(ptr, 16, ColMajor, Config{16, 16, 17, Float32})
+    end
 end
 
 ################################################################################
 
 if capability(device()) >= v"8.0"
-@testset "CUDA C-style API (Float64)" begin
-    # Each A/B layout selects a different MMA intrinsic; C and D layouts only affect the
-    # load and store, so cycle them along instead of testing every combination.
-    @testset "A: $a_layout, B: $b_layout" for a_layout in [ColMajor, RowMajor],
-                                              b_layout in [ColMajor, RowMajor]
-        c_layout = a_layout
-        d_layout = b_layout
-
-        a = rand(Float64, (8, 4))
-        b = rand(Float64, (4, 8))
-        c = rand(Float64, (8, 8))
-
-        a_dev = CuArray(a_layout == ColMajor ? a : collect(transpose(a)))
-        b_dev = CuArray(b_layout == ColMajor ? b : collect(transpose(b)))
-        c_dev = CuArray(c_layout == ColMajor ? c : collect(transpose(c)))
-        d_dev = CuArray{Float64}(undef, (8, 8))
-
-        @eval function kernel_f64(a_dev, b_dev, c_dev, d_dev)
-            conf = Config{8, 8, 4, Float64}
-
-            # leading dimension of the stored matrix: A is 8x4, B is 4x8
-            a_frag = load_a(pointer(a_dev), $(a_layout == ColMajor ? 8 : 4), $a_layout, conf)
-            b_frag = load_b(pointer(b_dev), $(b_layout == ColMajor ? 4 : 8), $b_layout, conf)
-            c_frag = load_c(pointer(c_dev), 8, $c_layout, conf)
-
-            d_frag = mma(a_frag, b_frag, c_frag, conf)
-
-            store_d(pointer(d_dev), d_frag, 8, $d_layout, conf)
-            return
-        end
-
-        @cuda threads=32 kernel_f64(a_dev, b_dev, c_dev, d_dev)
-        d = Array(d_dev)
-        new_d = (d_layout == ColMajor) ? d : transpose(d)
-        @test a * b + c ≈ new_d
-    end
-
+@testset "CUDA C-like API (Float64 rounding)" begin
     # `rounding === nothing` tests the default
     function kernel_f64_rounding(a_dev, b_dev, c_dev, d_dev, rounding)
         conf = Config{8, 8, 4, Float64}
