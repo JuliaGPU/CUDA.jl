@@ -6,9 +6,7 @@ synchronize()
 
 ctx = current_context()
 @test CUDACore.isvalid(ctx)
-if CUDA.driver_version() >= v"12"
-    @test unique_id(ctx) > 0
-end
+@test unique_id(ctx) > 0
 
 dev = current_device()
 exclusive = attribute(dev, CUDA.DEVICE_ATTRIBUTE_COMPUTE_MODE) == CUDA.COMPUTEMODE_EXCLUSIVE_PROCESS
@@ -54,15 +52,20 @@ if !exclusive
         CuContext(dev) do ctx2
             @test ctx2 == current_context()
             @test ctx != ctx2
+            @test context!(() -> Array(CUDA.fill(1, 1)), ctx2) == [1]
             global_ctx2 = ctx2
         end
         @test !CUDACore.isvalid(global_ctx2)
         @test ctx == current_context()
 
-        # the handle of a destroyed context may be reused, or crash the driver when queried
+        # the handle of a destroyed context may be reused, or crash the driver when queried.
+        # a new context with that handle must not see state of the old one (task streams,
+        # compiled kernels), also when the driver doesn't provide context IDs.
         CuContext(dev) do ctx3
             @test CUDACore.isvalid(ctx3)
+            @test unique_id(ctx3) != unique_id(global_ctx2)
             @test !CUDACore.isvalid(global_ctx2)
+            @test context!(() -> Array(CUDA.fill(2, 1)), ctx3) == [2]
         end
         @test !CUDACore.isvalid(global_ctx2)
 
