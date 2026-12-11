@@ -27,6 +27,86 @@ n = 10
 end
 
 # `svd` is `svd!` on a copy, and is exercised below via `svd(d_A; alg)`
+@testset "gesvd! with outputs, elty = $elty" for elty in [Float32, Float64, ComplexF32, ComplexF64]
+    R = real(elty)
+    A = rand(elty, m, n)
+    S_ref = svdvals(A)
+    for (szU, szVᴴ) in (((m, n), (n, n)), ((m, m), (n, n)), ((m, 0), (0, n)), ((m, n), (0, n)))
+        S, U, Vᴴ = CuVector{R}(undef, n), CuMatrix{elty}(undef, szU), CuMatrix{elty}(undef, szVᴴ)
+        d_U, d_S, d_Vᴴ = cuSOLVER.gesvd!(CuMatrix(A), S, U, Vᴴ)
+        @test d_U === U && d_S === S && d_Vᴴ === Vᴴ
+        @test collect(d_S) ≈ S_ref
+        isempty(d_U) || @test collect(d_U)' * collect(d_U) ≈ I
+        isempty(d_Vᴴ) || @test collect(d_Vᴴ) * collect(d_Vᴴ)' ≈ I
+        if !isempty(d_U) && !isempty(d_Vᴴ)
+            @test collect(d_U)[:, 1:n] * Diagonal(S_ref) * collect(d_Vᴴ) ≈ A
+        end
+    end
+    B = CuMatrix{elty}(undef, n, n)
+    @test_throws ArgumentError cuSOLVER.gesvd!(CuMatrix(A[1:n, :]), CuVector{R}(undef, n), B, B)
+    # U overwrites A
+    d_A = CuMatrix(A)
+    d_U, d_S, d_Vᴴ = cuSOLVER.gesvd!(d_A, CuVector{R}(undef, n), d_A, CuMatrix{elty}(undef, n, n))
+    @test d_U === d_A
+    @test collect(d_U) * Diagonal(collect(d_S)) * collect(d_Vᴴ) ≈ A
+    d_U, d_S, d_Vᴴ = cuSOLVER.gesvd!(CuMatrix(A))
+    @test collect(d_U) * Diagonal(collect(d_S)) * collect(d_Vᴴ) ≈ A
+
+    @test_throws ArgumentError cuSOLVER.gesvd!(CuMatrix(A'))
+    @test_throws DimensionMismatch cuSOLVER.gesvd!(CuMatrix(A), CuVector{R}(undef, n),
+                                                   CuMatrix{elty}(undef, m, n - 1), CuMatrix{elty}(undef, n, n))
+    @test_throws DimensionMismatch cuSOLVER.gesvd!(CuMatrix(A), CuVector{R}(undef, n - 1))
+end
+
+@testset "gesvdj! with outputs, elty = $elty, $(sz[1])×$(sz[2])" for
+        elty in [Float32, Float64, ComplexF32, ComplexF64], sz in ((m, n), (n, m))
+    R = real(elty)
+    A = rand(elty, sz...)
+    k = minimum(sz)
+    S_ref = svdvals(A)
+    for (szU, szVᴴ) in (((sz[1], k), (k, sz[2])), ((sz[1], sz[1]), (sz[2], sz[2])), ((sz[1], 0), (0, sz[2])))
+        S, U, Vᴴ = CuVector{R}(undef, k), CuMatrix{elty}(undef, szU), CuMatrix{elty}(undef, szVᴴ)
+        d_U, d_S, d_Vᴴ = cuSOLVER.gesvdj!(CuMatrix(A), S, U, Vᴴ)
+        @test d_U === U && d_S === S && d_Vᴴ === Vᴴ
+        @test collect(d_S) ≈ S_ref
+        if !isempty(d_U)
+            @test collect(d_U)' * collect(d_U) ≈ I
+            @test collect(d_Vᴴ) * collect(d_Vᴴ)' ≈ I
+            @test collect(d_U)[:, 1:k] * Diagonal(S_ref) * collect(d_Vᴴ)[1:k, :] ≈ A
+        end
+    end
+    d_U, d_S, d_Vᴴ = cuSOLVER.gesvdj!(CuMatrix(A))
+    @test collect(d_U) * Diagonal(collect(d_S)) * collect(d_Vᴴ) ≈ A
+    @test_throws DimensionMismatch cuSOLVER.gesvdj!(CuMatrix(A), CuVector{R}(undef, k),
+                                                    CuMatrix{elty}(undef, sz[1], k), CuMatrix{elty}(undef, k - 1, sz[2]))
+    d_A = CuMatrix(A)
+    @test_throws ArgumentError cuSOLVER.gesvdj!(d_A, CuVector{R}(undef, k), d_A, CuMatrix{elty}(undef, k, sz[2]))
+end
+
+@testset "gesvdjBatched! with outputs, elty = $elty" for elty in [Float32, Float64, ComplexF32, ComplexF64]
+    R = real(elty)
+    mb, nb, batch = 8, 5, 4
+    A = rand(elty, mb, nb, batch)
+    for (szU, szVᴴ) in (((mb, nb), (nb, nb)), ((mb, mb), (nb, nb)), ((mb, 0), (0, nb)))
+        S, U, Vᴴ = CuMatrix{R}(undef, nb, batch), CuArray{elty}(undef, szU..., batch),
+                   CuArray{elty}(undef, szVᴴ..., batch)
+        d_U, d_S, d_Vᴴ = cuSOLVER.gesvdjBatched!(CuArray(A), S, U, Vᴴ)
+        @test d_U === U && d_S === S && d_Vᴴ === Vᴴ
+        h_S, h_U, h_Vᴴ = collect(d_S), collect(d_U), collect(d_Vᴴ)
+        for i in 1:batch
+            @test h_S[:, i] ≈ svdvals(A[:, :, i])
+            if !isempty(h_U)
+                @test h_U[:, 1:nb, i] * Diagonal(h_S[:, i]) * h_Vᴴ[:, :, i] ≈ A[:, :, i]
+            end
+        end
+    end
+    @test_throws ArgumentError cuSOLVER.gesvdjBatched!(CuArray(rand(elty, 33, 4, 2)))
+    # cuSOLVER can't skip padding between the singular values of each matrix
+    S = view(CuMatrix{R}(undef, nb + 1, batch), 1:nb, :)
+    @test_throws ArgumentError cuSOLVER.gesvdjBatched!(CuArray(A), S)
+    @test_throws ErrorException cuSOLVER.gesvdjBatched!('V', view(CuArray(rand(elty, 2mb, nb, batch)), 1:2:2mb, :, :))
+end
+
 @testset "svd! with $alg algorithm, elty = $elty" for
     elty in [Float32, Float64, ComplexF32, ComplexF64],
     alg in (cuSOLVER.QRAlgorithm(), cuSOLVER.JacobiAlgorithm()),

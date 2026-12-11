@@ -137,21 +137,7 @@ function LinearAlgebra.eigen(A::CuMatrix{T}) where {T<:BlasReal}
     if issymmetric(A)
         return Eigen(syevd!('V', 'U', A2)...)
     else
-        W, _, VR = geev!('N', 'V', A2)
-        C = Complex{T}
-        U = CuMatrix{C}([1.0 1.0; im -im])
-        VR = CuMatrix{C}(VR)
-        h_W = collect(W)
-        n = length(W)
-        j = 1
-        while j <= n
-            if imag(h_W[j]) == 0
-                j += 1
-            else
-                VR[:, j:(j + 1)] .= VR[:, j:(j + 1)] * U
-                j += 2
-            end
-        end
+        W, _, VR = geev!(A2)
         return Eigen(W, VR)
     end
 end

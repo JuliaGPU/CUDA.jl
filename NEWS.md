@@ -86,6 +86,13 @@ deprecated (see *Deprecations* below).
 - cuSOLVER uses the 64-bit generic API where available, making `gesvd!` (and
   `svd(A; alg=QRAlgorithm())`) 2-3x faster for large matrices. `getrf!` and `getrs!`
   accept 64-bit pivots.
+- cuSOLVER's SVD and eigenvalue wrappers (`gesvd!`, `gesvdp!`, `gesvdr!`, `gesvdj!`,
+  `gesvdjBatched!`, `syevd!`, `geev!`) accept preallocated outputs, as in
+  `gesvd!(A, S, U, Vᴴ)` and `syevd!(A, W, V)`, choosing what to compute from their sizes.
+  They return their outputs in the order of the allocating methods, except that the SVDs
+  always return `Vᴴ`, where the allocating `gesvdj!`, `gesvdp!`, `gesvdr!` and
+  `gesvdjBatched!` return `V`. `geev!(A, W, VL, VR)` can return complex eigenvectors for a
+  real matrix. The new `syevj!` wraps the Jacobi eigenvalue solver.
 - `svd` and `svdvals` of `Hermitian` and `Symmetric` matrices, and `Givens` rotations of
   `CuArray`s, run on the GPU instead of falling back to scalar code, and
   `svd(A; alg=QRAlgorithm())` supports wide matrices.
