@@ -46,6 +46,12 @@ deprecated (see *Deprecations* below).
 - In `@cuda`, writing `launch`, `dynamic` or `backend` more than once is an error, and
   launch keywords combined with `launch=false` are reported when the kernel is launched
   rather than when the macro is expanded (see the splatting feature below).
+- The `WMMA.llvm_wmma_load_d_*` functions are removed. They wrapped LLVM intrinsics that
+  don't exist, so calling them could not compile. Unsupported combinations of arguments to
+  WMMA's CUDA C-like API throw an `ArgumentError` naming the operation, and fail to
+  compile in kernels, instead of failing with errors from its internals. That includes
+  fragments with another number of elements than the operation's, which `store_d` and
+  `mma` used to truncate.
 
 *New features*:
 
@@ -59,6 +65,9 @@ deprecated (see *Deprecations* below).
   8.0 or higher, and `WMMA.mma` takes a rounding mode for them (`RoundNearest`,
   `RoundToZero`, `RoundDown` or `RoundUp`), e.g. to bound the exact result of a matrix
   product.
+- WMMA's CUDA C-like API supports `Int8` and `UInt8` matrices with `Int32` accumulators
+  (compute capability 7.2), and `BFloat16` matrices with the shapes 32×8×16 and 8×32×16,
+  which failed at run time.
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
   ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a

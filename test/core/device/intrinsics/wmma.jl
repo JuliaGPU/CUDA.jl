@@ -259,10 +259,6 @@ end
             LA in [ColMajor, RowMajor], LB in [ColMajor, RowMajor]
         capability(device()) >= op.cap || continue
         ab == "bf16" && host_bf16_broken && continue
-        # not supported by this API yet
-        ab in ("s8", "u8") && continue
-        # FIXME: BFloat16 fragments have the size of m16n16k16 ones, whatever the shape
-        ab == "bf16" && shape != (16, 16, 16) && continue
 
         AB, C, D = element_type[ab], element_type[c], element_type[d]
         M, N, K = shape
@@ -290,19 +286,52 @@ end
             result = permutedims(reshape(result, N, M))
         end
 
-        α, β = alpha === nothing ? (1, 1) : (Float64(alpha), Float64(beta))
-        expected = α * Float64.(a) * Float64.(b)
-        if mac
-            expected += β * Float64.(c_mat)
+        if AB <: Integer
+            # Int32 arithmetic, which wraps around like the tensor cores do
+            @test Int32.(a) * Int32.(b) + (mac ? c_mat : zero(c_mat)) == result
+        else
+            α, β = alpha === nothing ? (1, 1) : (Float64(alpha), Float64(beta))
+            expected = α * Float64.(a) * Float64.(b)
+            if mac
+                expected += β * Float64.(c_mat)
+            end
+            @test expected ≈ result rtol=Base.rtoldefault(AB)
         end
-        @test expected ≈ result rtol=Base.rtoldefault(AB)
         @test Array(lengths) == [fragment_length("a", ab, shape), fragment_length("b", ab, shape),
                                  fragment_length("c", c, shape), fragment_length("d", d, shape)]
     end
 
     @testset "errors" begin
         ptr = reinterpret(LLVMPtr{Float16, AS.Global}, C_NULL)
-        @test_throws Exception load_a(ptr, 16, ColMajor, Config{16, 16, 17, Float32})
+        @test_throws "WMMA.load_a: no WMMA operation" load_a(ptr, 16, ColMajor, Config{16, 16, 17, Float32})
+        @test_throws "WMMA.load_c: no WMMA operation" load_c(ptr, 16, ColMajor, Config{8, 8, 4, Float64})
+        @test_throws "WMMA.fill_c: no WMMA operation" fill_c(1, Config{16, 16, 16, Float32})
+        @test_throws "WMMA.fill_c: no WMMA operation" fill_c(1.0, Config{16, 16, 16, Float64})
+
+        a = Fragment{16, 16, 16, 16, Float16, ColMajor, MatrixA}(ntuple(_ -> Float16(0), 16))
+        b = Fragment{16, 16, 16, 16, Float16, ColMajor, MatrixB}(ntuple(_ -> Float16(0), 16))
+        c = Fragment{16, 16, 16, 8, Float32, Unspecified, Accumulator}(ntuple(_ -> Float32(0), 8))
+        bf = Fragment{16, 16, 16, 8, BFloat16, ColMajor, MatrixB}(ntuple(_ -> BFloat16(0), 8))
+        conf = Config{16, 16, 16, Float32}
+        # inputs of different types
+        @test_throws ArgumentError mma(a, bf, c, conf)
+        @test_throws "WMMA.mma: unsupported combination" mma(a, bf, c, conf)
+        # an accumulator that doesn't go with the inputs
+        @test_throws "WMMA.mma: unsupported combination" mma(a, b, fill_c(Int32(0), conf), Config{16, 16, 16, Int32})
+        # fragments of another shape than the configuration
+        @test_throws "WMMA.mma: unsupported combination" mma(a, b, c, Config{32, 8, 16, Float32})
+        # B passed as A
+        @test_throws "WMMA.mma: unsupported combination" mma(b, a, c, conf)
+        @test_throws "WMMA.store_d: no WMMA operation" store_d(reinterpret(LLVMPtr{Float16, AS.Global}, C_NULL), c, 16, ColMajor, conf)
+
+        # in device code, these are compilation errors rather than exceptions at run time
+        function kernel(ptr)
+            load_a(ptr, 16, ColMajor, Config{16, 16, 17, Float32})
+            return
+        end
+        job = CUDACore.CompilerJob(CUDACore.methodinstance(typeof(kernel), Tuple{typeof(ptr)}),
+                                   CUDACore.compiler_config(device()))
+        @test_throws "WMMA.load_a: no WMMA operation" CUDACore.compile(job)
     end
 end
 
@@ -388,17 +417,17 @@ end
 
 ################################################################################
 
-# The rounding mode is checked when `mma` is specialized, so this works on the host.
 @testset "invalid rounding modes" begin
     a = Fragment{16, 16, 16, 16, Float16, ColMajor, MatrixA}(ntuple(_ -> Float16(0), 16))
     b = Fragment{16, 16, 16, 16, Float16, ColMajor, MatrixB}(ntuple(_ -> Float16(0), 16))
     c = Fragment{16, 16, 16, 8, Float32, Unspecified, Accumulator}(ntuple(_ -> Float32(0), 8))
-    @test_throws "Invalid rounding mode" mma(a, b, c, Config{16, 16, 16, Float32}, RoundDown)
+    @test_throws ArgumentError mma(a, b, c, Config{16, 16, 16, Float32}, RoundDown)
+    @test_throws "only RoundNearest" mma(a, b, c, Config{16, 16, 16, Float32}, RoundDown)
 
     a = Fragment{8, 8, 4, 1, Float64, ColMajor, MatrixA}((0.0,))
     b = Fragment{8, 8, 4, 1, Float64, ColMajor, MatrixB}((0.0,))
     c = Fragment{8, 8, 4, 2, Float64, Unspecified, Accumulator}((0.0, 0.0))
-    @test_throws "Invalid rounding mode" mma(a, b, c, Config{8, 8, 4, Float64}, RoundNearestTiesAway)
+    @test_throws "Float64 operations support" mma(a, b, c, Config{8, 8, 4, Float64}, RoundNearestTiesAway)
 end
 
 ################################################################################

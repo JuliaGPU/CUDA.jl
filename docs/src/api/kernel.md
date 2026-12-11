@@ -333,6 +333,10 @@ WMMA.RowMajor
 WMMA.ColMajor
 WMMA.Unspecified
 WMMA.FragmentLayout
+WMMA.MatrixA
+WMMA.MatrixB
+WMMA.Accumulator
+WMMA.FragmentUse
 WMMA.Fragment
 ```
 
