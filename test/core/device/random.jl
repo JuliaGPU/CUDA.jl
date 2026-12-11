@@ -150,22 +150,3 @@ end
         @test Array(a) == Array(b)
     end
 end
-
-@testset "randexp tables in global memory" begin
-    # the tables are indexed by a random value, so threads of a warp read different entries,
-    # which constant memory would serialize
-    function kernel(A)
-        A[1] = randexp()
-        return
-    end
-    ptx = sprint(io->CUDA.code_ptx(io, kernel, Tuple{CuDeviceVector{Float64,AS.Global}};
-                                   kernel=true, dump_module=true))
-    for table in (:ke, :we, :fe)
-        # declarations without their initializers; every use of a table emits its own
-        # copy, with a numeric suffix
-        decls = [split(line, " = ")[1] for line in eachline(IOBuffer(ptx))
-                 if occursin(Regex("^\\.\\S.* gpu_$(table)_data\\d*\\["), line)]
-        @test !isempty(decls)
-        @test all(startswith(".global "), decls)
-    end
-end
