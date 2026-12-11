@@ -98,6 +98,7 @@ deprecated (see *Deprecations* below).
 - Copying a strided block between an `Array` and a `CuArray` with
   `copyto!(dest, Rdest, src, Rsrc)` uses a single 3-D transfer.
 - cuSPARSE's `mv!`, and so `A * x`, supports BSR matrices with every cuSPARSE version.
+- `randexp` in kernels is faster: 30% lower kernel time in a benchmark on an RTX 5080.
 - Precompilation covers more: the first synchronization that waits for the GPU no longer
   compiles code (about 250 ms), and on Julia 1.12 and 1.13, kernels that use `x^n`,
   textures or some `randn` methods are no longer recompiled in every session.
