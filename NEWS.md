@@ -55,6 +55,10 @@ deprecated (see *Deprecations* below).
 - `@cuda rdc=true` (also for `cufunction` and `CUDABackend`) compiles relocatable device
   code, like `nvcc -rdc=true`, which can avoid register spills in large kernels.
 - `@cuda` accepts splatted keyword arguments, e.g. `@cuda blocks=n config... kernel(a)`.
+- WMMA supports `Float64` matrices with the shape 8×8×4 on devices of compute capability
+  8.0 or higher, and `WMMA.mma` takes a rounding mode for them (`RoundNearest`,
+  `RoundToZero`, `RoundDown` or `RoundUp`), e.g. to bound the exact result of a matrix
+  product.
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
   ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a

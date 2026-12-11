@@ -805,9 +805,40 @@ double each element in a fragment, you can simply use:
 frag = 2.0f0 .* frag
 ```
 
+### Double precision and rounding modes
+
+On devices of compute capability 8.0 or higher, WMMA supports `Float64` matrices with the
+shape ``(8, 8, 4)``, i.e. `WMMA.Config{8, 8, 4, Float64}`. Only data center GPUs such as the
+A100 and H100 have fast double precision tensor cores; other GPUs execute these operations
+much more slowly.
+
+These are also the only WMMA operations whose rounding mode can be selected: pass
+`RoundNearest` (the default), `RoundToZero`, `RoundDown` or `RoundUp` as the last argument
+to [`WMMA.mma`](@ref). The directed modes apply to the intermediate results as well, so
+`RoundDown` and `RoundUp` give a lower and an upper bound of the exact result, as needed for
+interval arithmetic and verified matrix products:
+
+```julia
+function kernel(a, b, c, lo, hi)
+    conf = WMMA.Config{8, 8, 4, Float64}
+    a_frag = WMMA.load_a(pointer(a), 8, WMMA.ColMajor, conf)
+    b_frag = WMMA.load_b(pointer(b), 4, WMMA.ColMajor, conf)
+    c_frag = WMMA.load_c(pointer(c), 8, WMMA.ColMajor, conf)
+    lo_frag = WMMA.mma(a_frag, b_frag, c_frag, conf, RoundDown)
+    hi_frag = WMMA.mma(a_frag, b_frag, c_frag, conf, RoundUp)
+    WMMA.store_d(pointer(lo), lo_frag, 8, WMMA.ColMajor, conf)
+    WMMA.store_d(pointer(hi), hi_frag, 8, WMMA.ColMajor, conf)
+    return
+end
+
+a = CuArray(rand(8, 4)); b = CuArray(rand(4, 8)); c = CuArray(rand(8, 8))
+lo = similar(c); hi = similar(c)
+@cuda threads=32 kernel(a, b, c, lo, hi)
+```
+
 !!! note
-  The WMMA instructions don't take advantage of [memory swizzling](https://leimao.github.io/blog/CUDA-Shared-Memory-Swizzling/).
-  The custom load/store operations for WMMA don't allow the programmer to control *how* data is loaded,
-  so register bank conflicts can only be reduced, but not entirely eliminated. In general, using the PTX
-  instructions [`mma.sync`](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#warp-level-matrix-instructions-mma)
-   and friends are preferred, as they give the programmer finer control over the memory access pattern.
+    WMMA's load and store operations give limited control over how shared memory is accessed,
+    which makes bank conflicts hard to avoid. For tensor-core code where
+    performance matters, consider [cuTile.jl](https://github.com/JuliaGPU/cuTile.jl), which
+    compiles tile-based kernels and maps their matrix multiplications onto the tensor cores
+    automatically.
