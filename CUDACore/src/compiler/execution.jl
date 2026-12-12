@@ -762,9 +762,115 @@ end
     # finalize types
     call_tt = Base.to_tuple_type(call_t)
 
-    quote
-        cudacall_tuple(kernel.fun, $call_tt, ($(call_args...),); call_kwargs...)
+    launch = :(cudacall_tuple(kernel.fun, $call_tt, ($(call_args...),); call_kwargs...))
+    kernel <: HostKernel || return launch
+
+    # kernels may take some arguments as a pointer to a copy in device memory. the spill
+    # plan identifies those by their position in `sig`, so map that to their parameter
+    # (and its size, to check the plan against).
+    slots = Tuple{Int,Int}[]
+    slot = 1    # (the kernel state)
+    for passed in to_pass
+        if passed
+            slot += 1
+            T = call_t[slot]
+            push!(slots, (slot, isbitstype(T) ? sizeof(T) : -1))
+        else
+            push!(slots, (0, -1))
+        end
     end
+    slots = Tuple(slots)
+    quote
+        plan = kernel.param_spill
+        if plan === nothing
+            $launch
+        else
+            cudacall_spilled(kernel.fun, $call_tt, ($(call_args...),), plan, $slots;
+                             call_kwargs...)
+        end
+    end
+end
+
+
+## arguments passed through device memory
+#
+# arguments that don't fit in the parameter space of a kernel launch are passed as a pointer
+# to a copy in device memory (see `GPUCompiler.ParamSpillPlan`). every launch uploads its
+# own copy: the kernel assumes it is immutable for the duration of the launch, so it can't
+# be reused or modified while the kernel runs.
+
+# like `cudacall_tuple`, converting and packing the arguments the same way
+function cudacall_spilled(f::CuFunction, types::Type, args::Tuple,
+                          plan::GPUCompiler.ParamSpillPlan, slots::Tuple; kwargs...)
+    convert_arguments(types, args) do converted
+        pack_arguments(converted) do kernelParams
+            GC.@preserve kernelParams begin
+                params = Base.unsafe_convert(Ptr{Ptr{Cvoid}}, kernelParams)
+                launch_spilled(f, params, length(args), plan, slots; kwargs...)
+            end
+        end
+    end
+end
+
+# launch `f` with the packed parameters `params`, after replacing the spilled ones with a
+# pointer to a copy in device memory. kept out of line and not specialized, as this doesn't
+# depend on the argument types.
+@noinline function launch_spilled(f::CuFunction, params::Ptr{Ptr{Cvoid}}, nparams::Int,
+                                  plan::GPUCompiler.ParamSpillPlan, @nospecialize(slots::Tuple);
+                                  stream::CuStream=stream(), kwargs...)
+    # lay out the copies in a single allocation
+    offsets = Vector{Int}(undef, length(plan.spilled))
+    nbytes = 0
+    for (i, param) in enumerate(plan.spilled)
+        slot, size = slots[param.position]
+        size == param.size || error("Kernel parameter $slot takes $size bytes, " *
+                                    "but its spill plan expects $(param.size) bytes")
+        nbytes = cld(nbytes, param.align) * param.align
+        offsets[i] = nbytes
+        nbytes += param.size
+    end
+    host = Vector{UInt8}(undef, nbytes)
+    GC.@preserve host for (i, param) in enumerate(plan.spilled)
+        src = convert(Ptr{UInt8}, unsafe_load(params, slots[param.position][1]))
+        unsafe_copyto!(pointer(host, offsets[i] + 1), src, param.size)
+    end
+
+    # a graph that CUDA.jl captures keeps the copy alive, and copies a snapshot of the host
+    # memory to it whenever the graph is launched (see `stage_host_memory`)
+    capturing = is_capturing(stream)
+    if capturing && current_capture(stream) === nothing
+        throw(CaptureError("cannot launch a kernel that takes arguments through memory while capturing a graph using the driver API"))
+    end
+
+    check_owned(stream)
+    buf = pool_alloc(DeviceMemory, nbytes, (; active_state()..., stream))
+    try
+        with_ordered_managed((buf,); stream) do
+            base = convert(CuPtr{UInt8}, buf.mem)
+            # (allocations are aligned to at least 256 bytes)
+            for (i, param) in enumerate(plan.spilled)
+                UInt(base + offsets[i]) % param.align == 0 ||
+                    error("Cannot align an argument to $(param.align) bytes")
+            end
+            # (the driver stages pageable memory before the copy returns, as the copy of
+            # an `Array` to a `CuArray` relies on, so `host` doesn't need to outlive this)
+            GC.@preserve host unsafe_copyto!(base, pointer(host), nbytes; stream, async=true)
+
+            pointers = Vector{Ptr{Cvoid}}(undef, nparams)
+            unsafe_copyto!(pointer(pointers), params, nparams)
+            copies = Vector{CuPtr{Cvoid}}(undef, length(plan.spilled))
+            for (i, param) in enumerate(plan.spilled)
+                copies[i] = base + offsets[i]
+                pointers[slots[param.position][1]] = pointer(copies, i)
+            end
+            GC.@preserve pointers copies begin
+                launch_packed(f, pointer(pointers); stream, kwargs...)
+            end
+        end
+    finally
+        pool_free(buf)
+    end
+    return
 end
 
 
@@ -778,7 +884,11 @@ struct HostKernel{F,TT} <: AbstractKernel{F,TT}
     f::F
     fun::CuFunction
     state::KernelState
+    # the arguments the kernel takes as a pointer to a copy in device memory, if any
+    param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan}
 end
+HostKernel{F,TT}(f, fun::CuFunction, state::KernelState) where {F,TT} =
+    HostKernel{F,TT}(f, fun, state, nothing)
 
 @doc (@doc AbstractKernel) HostKernel
 
@@ -897,10 +1007,16 @@ when function changes, or when different types or keyword arguments are provided
 """
 function cufunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
     kw = values(kwargs)
-    fun, state = GPUCompiler.cached_lookup(KernelLinker(F, tt, kw),
-                                           Tuple{CuFunction,KernelState}, F, tt,
-                                           (context(), kw))
-    return HostKernel{F,tt}(f, fun, state)
+    linked = GPUCompiler.cached_lookup(KernelLinker(F, tt, kw), LinkedKernel, F, tt,
+                                       (context(), kw))
+    return HostKernel{F,tt}(f, linked.fun, linked.state, linked.param_spill)
+end
+
+# a kernel loaded in a context, as `cufunction` caches it
+struct LinkedKernel
+    fun::CuFunction
+    state::KernelState
+    param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan}
 end
 
 # what `cufunction` calls when the kernel isn't cached: a callable struct rather than a
@@ -937,7 +1053,7 @@ function cufunction_link(source::Core.MethodInstance; kwargs...)
         # persisted; the scan is almost always over a single entry (one `===` comparison).
         ctx = cuda.context
         for (cached_ctx, fun, state) in res.kernels
-            cached_ctx === ctx && return fun, state
+            cached_ctx === ctx && return LinkedKernel(fun, state, res.param_spill)
         end
         fun = link_kernel(res.image::Vector{UInt8}, res.entry::String, res.relocations)
         record_link!()
@@ -949,7 +1065,7 @@ function cufunction_link(source::Core.MethodInstance; kwargs...)
         if ccall(:jl_generating_output, Cint, ()) != 1
             push!(res.kernels, (ctx, fun, state))
         end
-        return fun, state
+        return LinkedKernel(fun, state, res.param_spill)
     end
 end
 

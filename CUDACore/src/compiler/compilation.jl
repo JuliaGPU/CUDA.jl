@@ -187,13 +187,15 @@ mutable struct CUDACompilerResults
     entry::Union{Nothing,String}
     relocations::GPUCompiler.Relocations
     exception_sites::Vector{GPUCompiler.ExceptionSite}
+    # which arguments the kernel takes as a pointer to a copy in device memory
+    param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan}
 
     # session-local kernel handles and their state, linear-scanned by context; usually holds
     # a single entry
     kernels::Vector{Tuple{CuContext,CuFunction,KernelState}}
 
     CUDACompilerResults() = new(nothing, nothing, GPUCompiler.Relocations(),
-                                GPUCompiler.ExceptionSite[],
+                                GPUCompiler.ExceptionSite[], nothing,
                                 Tuple{CuContext,CuFunction,KernelState}[])
 end
 
@@ -266,7 +268,8 @@ end
 @noinline function _compiler_config(dev; kernel=true, name=nothing, always_inline=false,
                                          debug_level=Base.JLOptions().debug_level,
                                          arch=nothing, cap=nothing, ptx=nothing,
-                                         codegen=default_codegen, rdc=false, kwargs...)
+                                         codegen=default_codegen, rdc=false,
+                                         kernel_param_budget=nothing, kwargs...)
     codegen in (:nvptx, :nvvm) ||
         throw(ArgumentError("`codegen` must be one of :nvptx, :nvvm; got $(repr(codegen))"))
 
@@ -339,8 +342,23 @@ end
                                  feature_set=llvm_sm.feature_set, backend=codegen,
                                  system_atomics, debuginfo=true, kwargs...)
     params = CUDACompilerParams(; sm=ptxas_sm, ptx=ptxas_ptx, rdc)
-    CompilerConfig(target, params; kernel, name, always_inline, debug_level)
+
+    # arguments that don't fit the parameter space are passed through device memory (which
+    # keeps a launch with `dependent=true` from overlapping with the preceding kernel).
+    # the `kernel_param_budget` keyword lowers the limit; it is internal, for testing.
+    limit = param_limit(ptxas_sm, ptxas_ptx)
+    if kernel_param_budget === nothing
+        kernel_param_budget = kernel ? limit : nothing
+    elseif !(kernel_param_budget isa Integer && 1 <= kernel_param_budget <= limit)
+        throw(ArgumentError("`kernel_param_budget` must be an integer between 1 and $limit"))
+    end
+    CompilerConfig(target, params; kernel, name, always_inline, debug_level,
+                   kernel_param_budget)
 end
+
+# the number of bytes the parameters of a kernel can take
+param_limit(sm::SMVersion, ptx::VersionNumber) =
+    base_version(sm) >= v"7.0" && ptx >= v"8.1" ? 32764 : 4096
 
 # does the host-side layout of an argument type match the device-side one?
 #
@@ -403,14 +421,12 @@ device_compatible_layout(@nospecialize(T)) =
 function compile(@nospecialize(job::CompilerJob))
     ptx = emit_ptx(job)
     image = assemble(job, ptx.asm, ptx.needs_cudadevrt)
-    return (; image, ptx.entry, ptx.relocations, ptx.exception_sites)
+    return (; image, ptx.entry, ptx.relocations, ptx.exception_sites, ptx.param_spill)
 end
 
 # check that the kernel can be launched, and lower it to PTX
 function emit_ptx(@nospecialize(job::CompilerJob))
-    # before code generation, which can fail on oversized parameters with a less helpful
-    # message (libNVVM does)
-    check_parameter_memory(job)
+    check_argument_layout(job)
 
     # inspect the IR while GPUCompiler keeps it (and its context) alive
     function inspect(asm, meta)
@@ -427,66 +443,56 @@ function emit_ptx(@nospecialize(job::CompilerJob))
         needs_cudadevrt = !isempty(setdiff(map(f -> f.name, undefined_fs), intrinsic_fns))
 
         (; asm, entry=meta.entry.name, meta.relocations, meta.exception_sites,
-           needs_cudadevrt)
+           meta.param_spill, needs_cudadevrt)
     end
-    return invoke_frozen(GPUCompiler.compile, inspect, :asm, job)
+    try
+        return invoke_frozen(GPUCompiler.compile, inspect, :asm, job)
+    catch err
+        err isa GPUCompiler.ParamBudgetError || rethrow()
+        throw_param_budget_error(job, err)
+    end
 end
 
-function check_parameter_memory(@nospecialize(job::CompilerJob))
-    sm_param = job.config.params.sm
-    ptx_param = job.config.params.ptx
-    cap = base_version(sm_param)
-    arch = cpu_name(sm_param)
-
-    # concretely typed: reducing over an abstract array (`sum` below) has edges to GPUArrays'
-    # methods, whose invalidation discards the precompiled compiler
-    argtypes = filter(Type[KernelState, job.source.specTypes.parameters...]) do dt
-        !isghosttype(dt) && !Core.Compiler.isconstType(dt)
-    end
-    for dt in argtypes
+function check_argument_layout(@nospecialize(job::CompilerJob))
+    for dt in (KernelState, job.source.specTypes.parameters...)
+        (isghosttype(dt) || Core.Compiler.isconstType(dt)) && continue
         if !device_compatible_layout(dt)
             error("Kernel argument of type $dt references 128-bit integer fields. This is only supported on Julia 1.12 or later.")
         end
     end
-    param_usage = sum(aligned_sizeof, argtypes)
-    param_limit = 4096
-    if cap >= v"7.0" && ptx_param >= v"8.1"
-        param_limit = 32764
+end
+
+@noinline function throw_param_budget_error(@nospecialize(job::CompilerJob),
+                                            err::GPUCompiler.ParamBudgetError)
+    sm = job.config.params.sm
+    ptx = job.config.params.ptx
+    limit = param_limit(sm, ptx)
+    source = err.budget == limit ? "$(cpu_name(sm)) / PTX v$(ptx.major).$(ptx.minor)" :
+                                   "`kernel_param_budget`"
+    msg = """Kernel invocation uses too much parameter memory.
+             $(Base.format_bytes(err.plan.param_size)) exceeds the $(Base.format_bytes(err.budget)) limit imposed by $source"""
+    msg *= isempty(err.plan.spilled) ? ".\n" :
+           ", also when passing some arguments through device memory.\n"
+    msg *= "\n" * err.details
+    if err.budget == limit < param_limit(sm, v"8.1") &&
+       err.plan.param_size <= param_limit(sm, v"8.1")
+        msg *= "\nNote: use a newer CUDA to support more parameters on your device.\n"
     end
-    if param_usage > param_limit
-        msg = """Kernel invocation uses too much parameter memory.
-                 $(Base.format_bytes(param_usage)) exceeds the $(Base.format_bytes(param_limit)) limit imposed by $(arch) / PTX v$(ptx_param.major).$(ptx_param.minor)."""
+    error(msg)
+end
 
-        try
-            details = "\n\nRelevant parameters:"
-
-            source_types = job.source.specTypes.parameters
-            source_argnames = Base.method_argnames(job.source.def)
-            while length(source_argnames) < length(source_types)
-                # this is probably due to a trailing vararg; repeat its name
-                push!(source_argnames, source_argnames[end])
-            end
-
-            for (i, typ) in enumerate(source_types)
-                typ = typ::Type
-                if isghosttype(typ) || Core.Compiler.isconstType(typ)
-                    continue
-                end
-                name = source_argnames[i]
-                details *= "\n  [$(i-1)] $name::$typ uses $(Base.format_bytes(aligned_sizeof(typ)))"
-            end
-            details *= "\n"
-
-            if cap >= v"7.0" && ptx_param < v"8.1" && param_usage < 32764
-                details *= "\nNote: use a newer CUDA to support more parameters on your device.\n"
-            end
-
-            msg *= details
-        catch err
-            @error "Failed to analyze kernel parameter usage; please file an issue with a reproducer."
-        end
-        error(msg)
+# tell users (with `JULIA_DEBUG=CUDACore`) which arguments a kernel takes through device
+# memory, as every launch of it then allocates and uploads a copy of them
+@noinline function log_param_spill(@nospecialize(job::CompilerJob),
+                                   plan::GPUCompiler.ParamSpillPlan)
+    types = Base.unwrap_unionall(job.source.specTypes).parameters
+    lines = map(plan.spilled) do param
+        what = param.position == 1 ? "the function" : "argument $(param.position - 1)"
+        how = param.copied ? ", which the kernel copies to the stack" : ""
+        "  - $what ($(types[param.position])): $(Base.format_bytes(param.size))$how"
     end
+    @debug """Kernel $(job.source) passes $(length(plan.spilled)) of its arguments through device memory, as they don't fit in $(Base.format_bytes(job.config.kernel_param_budget)) of parameters:
+              $(join(lines, '\n'))""" _group=:CUDA
 end
 
 # assemble PTX code into a cubin, linking the device runtime if needed. this only runs
@@ -687,6 +693,10 @@ end
         res.entry = ptx.entry
         res.relocations = ptx.relocations
         res.exception_sites = ptx.exception_sites
+        # (kernels that fit their parameter budget take all arguments by value)
+        plan = ptx.param_spill
+        res.param_spill = plan === nothing || isempty(plan.spilled) ? nothing : plan
+        res.param_spill === nothing || log_param_spill(job, res.param_spill)
         res.image = image
         return res
     finally
