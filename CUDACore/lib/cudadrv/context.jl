@@ -35,12 +35,23 @@ struct CuContext
             res != SUCCESS && throw_api_error(res)
             id_ref[]
         else
-            typemax(UInt64)
+            @lock context_ids_lock get!(context_ids, handle) do
+                context_ids_counter[] += 1
+            end
         end
 
         new(handle, id)
     end
 end
+
+# the driver hands out the handle of a destroyed context again, so contexts are identified
+# by their unique ID, which caches of per-context state rely on (as part of `==` and `hash`).
+# drivers older than 12.0 can't provide one, so we number the contexts ourselves, by handle,
+# retiring a handle's ID when its context is destroyed through `unsafe_destroy!`, or when
+# `CuContext` creates a new context with that handle.
+const context_ids = Dict{CUcontext,UInt64}()
+const context_ids_counter = Ref{UInt64}(0)
+const context_ids_lock = ReentrantLock()
 
 """
     unsafe_wrap(CuContext, handle::CUcontext; own=false)
@@ -59,6 +70,15 @@ unsafe_wrap(::Type{CuContext}, ::CUcontext)
 function CuContext(dev::CuDevice, flags=0)
     handle_ref = Ref{CUcontext}()
     cuCtxCreate_v2(handle_ref, flags, dev)
+    if driver_version() < v"12"
+        # the handle may still be registered to a context that was destroyed outside of
+        # CUDA.jl, or whose destruction by `unsafe_destroy!` hasn't been recorded yet
+        @lock context_ids_lock begin
+            old_id = get(context_ids, handle_ref[], nothing)
+            old_id === nothing || retire_context_id(old_id)
+            context_ids[handle_ref[]] = context_ids_counter[] += 1
+        end
+    end
     unsafe_wrap(CuContext, handle_ref[]; own=true)
 end
 
@@ -80,7 +100,8 @@ function current_context()
     unsafe_wrap(CuContext, handle_ref[])
 end
 
-# the unique IDs of the contexts destroyed by `unsafe_destroy!`. the handle of a destroyed
+# the unique IDs of the contexts destroyed by `unsafe_destroy!`, and on drivers older than
+# 12.0 also of those whose handle `CuContext` saw reused. the handle of a destroyed
 # context is freed, and passing it to the driver may crash, so `isvalid` must not query it.
 # checked on every synchronization, without locking, so the list is only ever replaced.
 # (not a `Set`, which is stored inline, and Julia < 1.12 omits the GC write barrier when
@@ -89,12 +110,19 @@ mutable struct DestroyedContexts
     Base.@atomic ids::Vector{UInt64}
 end
 const destroyed_contexts = DestroyedContexts(UInt64[])
-const destroyed_contexts_lock = ReentrantLock()
+
+# (requires `context_ids_lock`)
+function retire_context_id(id::UInt64)
+    old_ids = Base.@atomic destroyed_contexts.ids
+    id in old_ids && return
+    ids = push!(copy(old_ids), id)
+    Base.@atomic destroyed_contexts.ids = ids
+    return
+end
 
 function isvalid(ctx::CuContext)
+    ctx.id in (Base.@atomic destroyed_contexts.ids) && return false
     if driver_version() >= v"12"
-        ctx.id in (Base.@atomic destroyed_contexts.ids) && return false
-
         # otherwise, query the driver, as contexts can also be destroyed by resetting a
         # primary context, or outside of CUDA.jl
         id_ref = Ref{Culonglong}()
@@ -113,7 +141,8 @@ function isvalid(ctx::CuContext)
         res = unchecked_cuCtxGetApiVersion(ctx, version_ref)
         res == ERROR_INVALID_CONTEXT && return false
 
-        # we can't detect handle reuse, so we just assume the context is valid
+        # contexts destroyed outside of CUDA.jl aren't detected when their handle is reused,
+        # unless by a context that `CuContext` creates
         return true
     end
 end
@@ -127,10 +156,11 @@ respect any users of the context, and might make other objects unusable.
 function unsafe_destroy!(ctx::CuContext)
     if isvalid(ctx)
         cuCtxDestroy_v2(ctx)
-        if driver_version() >= v"12"
-            @lock destroyed_contexts_lock begin
-                ids = push!(copy(Base.@atomic destroyed_contexts.ids), ctx.id)
-                Base.@atomic destroyed_contexts.ids = ids
+        @lock context_ids_lock begin
+            retire_context_id(ctx.id)
+            # (unless a context created since has the handle already)
+            if driver_version() < v"12" && get(context_ids, ctx.handle, nothing) == ctx.id
+                delete!(context_ids, ctx.handle)
             end
         end
     end
@@ -142,10 +172,7 @@ Base.unsafe_convert(::Type{CUcontext}, ctx::CuContext) = ctx.handle
 Base.show(io::IO, ctx::CuContext) = @printf io "CuContext(%p)" ctx.handle
 
 function Base.show(io::IO, ::MIME"text/plain", ctx::CuContext)
-    fields = [@sprintf("%p", ctx.handle)]
-    if driver_version() >= v"12"
-        push!(fields, "id=$(ctx.id)")
-    end
+    fields = [@sprintf("%p", ctx.handle), "id=$(ctx.id)"]
     if !isvalid(ctx)
         push!(fields, "destroyed")
     end
@@ -192,11 +219,7 @@ function CuContext(f::Function, dev::CuDevice, args...)
     end
 end
 
-function unique_id(ctx::CuContext)
-    # the identifier is queried when wrapping the handle; older drivers can't provide one
-    ctx.id == typemax(UInt64) && error("context identifiers require CUDA driver 12.0 or later")
-    return ctx.id
-end
+unique_id(ctx::CuContext) = ctx.id
 
 function api_version(ctx::CuContext)
     version = Ref{Cuint}()
