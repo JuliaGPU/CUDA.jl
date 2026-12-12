@@ -59,6 +59,9 @@ deprecated (see *Deprecations* below).
   8.0 or higher, and `WMMA.mma` takes a rounding mode for them (`RoundNearest`,
   `RoundToZero`, `RoundDown` or `RoundUp`), e.g. to bound the exact result of a matrix
   product.
+- `sqrt_*` and `rcp_*` for `Float32` and `Float64`, and `double2float_*`, complete the
+  directed-rounding intrinsics (`rn`, `rz`, `rm` and `rp` suffixes) next to `add_*`,
+  `mul_*`, `div_*` and `fma_*`.
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
   ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a

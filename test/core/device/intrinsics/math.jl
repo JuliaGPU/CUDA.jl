@@ -255,6 +255,58 @@ using SpecialFunctions
             @test Array(out) == zeros(T, 2)
         end
 
+        @testset "sqrt_/rcp_/double2float_" begin
+            # Each mode is compared with the exact result rounded in that direction
+            # (BigFloat with 256 bits, then rounded to the output type). The four modes
+            # are also checked against each other and against the unrounded result, so
+            # that the test fails if two modes are swapped: RoundDown and RoundUp must
+            # bound the exact value, RoundToZero must pick one of them by sign, and on
+            # these inexact inputs RoundDown and RoundUp must differ.
+            N = 1024
+            modes = ((:rn, RoundNearest), (:rz, RoundToZero), (:rm, RoundDown), (:rp, RoundUp))
+            scaled(T) = (rand(T, N) .- T(0.5)) .* T(2) .^ rand(-20:20, N)
+
+            function check_modes(name, g, x, Tout, ptx_pattern)
+                out = Dict{Symbol,Vector{Tout}}()
+                for (rnd, r) in modes
+                    f = getfield(CUDA, Symbol(name, :_, rnd))
+                    x_d = CuArray(x)
+                    out_d = CuArray{Tout}(undef, N)
+                    out_d .= f.(x_d)
+                    out[rnd] = Array(out_d)
+                    expected = setprecision(BigFloat, 256) do
+                        setrounding(BigFloat, r) do
+                            Tout.(g.(BigFloat.(x)), r)
+                        end
+                    end
+                    @test out[rnd] == expected
+
+                    scalar = (buf, y) -> (buf[] = f(y); nothing)
+                    ptx = sprint(io->(@device_code_ptx io=io @cuda launch=false scalar(CuArray{Tout}(undef, 1), x[1])))
+                    @test occursin(ptx_pattern(rnd), ptx)
+                end
+
+                setprecision(BigFloat, 256) do
+                    exact = g.(BigFloat.(x))
+                    @test all(BigFloat.(out[:rm]) .<= exact .<= BigFloat.(out[:rp]))
+                end
+                @test all(out[:rm] .<= out[:rn] .<= out[:rp])
+                @test out[:rz] == ifelse.(x .>= 0, out[:rm], out[:rp])
+                @test any(out[:rm] .!= out[:rp])
+            end
+
+            @testset "$(name)_($T)" for (name, g) in ((:sqrt, sqrt), (:rcp, inv)),
+                                         (T, suffix) in ((Float32, "f32"), (Float64, "f64"))
+                x = name === :sqrt ? abs.(scaled(T)) : scaled(T)
+                check_modes(name, g, x, T, rnd -> "$(name).$(rnd).$(suffix)")
+            end
+
+            @testset "double2float_" begin
+                check_modes(:double2float, identity, scaled(Float64), Float32,
+                            rnd -> "cvt.$(rnd).f32.f64")
+            end
+        end
+
         @testset "sub_($T)" for T in (Float32, Float64)
             # Pick a y whose addition to x is inexact so we can see directed
             # rounding. 1.0 - 2^-(prec+1) is exactly halfway between

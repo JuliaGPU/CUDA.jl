@@ -9,6 +9,9 @@
 @public mul_rn, mul_rz, mul_rm, mul_rp
 @public div_rn, div_rz, div_rm, div_rp
 @public fma_rn, fma_rz, fma_rm, fma_rp
+@public sqrt_rn, sqrt_rz, sqrt_rm, sqrt_rp
+@public rcp_rn, rcp_rz, rcp_rm, rcp_rp
+@public double2float_rn, double2float_rz, double2float_rm, double2float_rp
 
 using Base: FastMath, @assume_effects
 
@@ -586,6 +589,26 @@ for rnd in ("rn", "rz", "rm", "rp")
         ccall($intrinsic_f, llvmcall, Cfloat, (Cfloat, Cfloat, Cfloat), x, y, z)
     @eval @device_function $fma_fname(x::Float64, y::Float64, z::Float64) =
         ccall($intrinsic_d, llvmcall, Cdouble, (Cdouble, Cdouble, Cdouble), x, y, z)
+end
+
+# Directed rounding for square root, reciprocal and the narrowing conversion from Float64
+# to Float32 (`{sqrt,rcp}.{rn,rz,rm,rp}.{f32,f64}`, `cvt.{rn,rz,rm,rp}.f32.f64`). Names
+# again follow CUDA C (`__fsqrt_rn`, `__dsqrt_rn`, `__frcp_rn`, `__double2float_rn`, ...).
+for rnd in ("rn", "rz", "rm", "rp")
+    for op in (:sqrt, :rcp)
+        fname = Symbol(op, :_, rnd)
+        intrinsic_f = "llvm.nvvm.$(op).$(rnd).f"
+        intrinsic_d = "llvm.nvvm.$(op).$(rnd).d"
+        @eval @device_function $fname(x::Float32) =
+            ccall($intrinsic_f, llvmcall, Cfloat, (Cfloat,), x)
+        @eval @device_function $fname(x::Float64) =
+            ccall($intrinsic_d, llvmcall, Cdouble, (Cdouble,), x)
+    end
+
+    cvt_fname = Symbol(:double2float_, rnd)
+    intrinsic = "llvm.nvvm.d2f.$(rnd)"
+    @eval @device_function $cvt_fname(x::Float64) =
+        ccall($intrinsic, llvmcall, Cfloat, (Cdouble,), x)
 end
 
 @device_function sad(x::Int32, y::Int32, z::Int32) = ccall("extern __nv_sad", llvmcall, Int32, (Int32, Int32, Int32), x, y, z)

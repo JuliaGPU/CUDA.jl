@@ -54,7 +54,9 @@ end
 # Once the intrinsic for one rounding mode is wired up, the remaining three
 # follow the same pattern. CUDA.jl exposes the full
 # `{add,sub,mul,div,fma}_{rn,rz,rm,rp}` family for both `Float32` and
-# `Float64`. The names mirror CUDA C's `__fadd_rn`/`__dadd_rn`/etc.:
+# `Float64`, as well as `sqrt_*` and `rcp_*` for both types and `double2float_*`
+# for the conversion from `Float64` to `Float32`. The names mirror CUDA C's
+# `__fadd_rn`/`__dadd_rn`/etc.:
 
 function rounding_demo!(out, x, y, z)
     out[1] = CUDA.fma_rn(x, y, z)
