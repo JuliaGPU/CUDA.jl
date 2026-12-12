@@ -63,6 +63,10 @@ GPUCompiler.method_tables(@nospecialize(job::AnyCUDAJob)) =
 
 GPUCompiler.kernel_state_type(job::AnyCUDAJob) = KernelState
 
+# device code passes String constants along, for the host to print (see `HostString`)
+GPUCompiler.is_opaque_constant(@nospecialize(job::AnyCUDAJob), @nospecialize(value)) =
+    value isa String
+
 function GPUCompiler.finish_module!(@nospecialize(job::AnyCUDAJob),
                                     mod::LLVM.Module, entry::LLVM.Function)
     entry = invoke(GPUCompiler.finish_module!,
@@ -646,6 +650,7 @@ function link_kernel(image::Vector{UInt8}, entry::String,
     end
     # patch every relocation record with its session-resolved word. resolution permanently
     # roots the referenced Julia values, so no per-kernel root bookkeeping is needed.
+    strings = Pair{UInt,String}[]
     for (rec, word) in GPUCompiler.resolved_relocations(relocs)
         ptr_ref = Ref{CuPtr{Cvoid}}()
         size_ref = Ref{Csize_t}()
@@ -655,7 +660,14 @@ function link_kernel(image::Vector{UInt8}, entry::String,
                   "$(size_ref[])-byte global")
         word_ref = Ref(word)
         cuMemcpyHtoD_v2(ptr_ref[] + rec.offset, word_ref, sizeof(UInt))
+        target = rec.target
+        if target isa GPUCompiler.JuliaValueRef && target.value isa String
+            push!(strings, word => target.value)
+        end
     end
+    # the host prints String constants by these words (see `HostString`). they are addresses
+    # in this process, so they don't belong in a package image
+    ccall(:jl_generating_output, Cint, ()) != 0 || register_host_strings!(strings)
     return CuFunction(mod, entry)
 end
 
