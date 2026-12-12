@@ -211,7 +211,8 @@ end
 
 @testset "local memory stores due to byval" begin
     # JuliaGPU/GPUCompiler.jl#92
-    @test @filecheck CUDA.code_ptx(NTuple{2,CuDeviceArray{Float32,1,AS.Global}}) do y1, y2
+    @test @filecheck CUDA.code_ptx(NTuple{2,CuDeviceArray{Float32,1,AS.Global}};
+                                   kernel=true) do y1, y2
         @check_not ".local"
         y = threadIdx().x == 1 ? y1 : y2
         @inbounds y[] = 0
@@ -221,9 +222,23 @@ end
     # dynamically-indexed aggregate arguments should load directly from parameter space
     # instead of being copied to local memory first
     @test @filecheck CUDA.code_ptx(Tuple{CuDeviceArray{Float32,1,AS.Global},
-                                         NTuple{32,Float32}, Int}) do out, t, i
+                                         NTuple{32,Float32}, Int}; kernel=true) do out, t, i
         @check_not ".local"
         @inbounds out[1] = t[i]
+        return
+    end
+
+    # neither should arguments that are swapped in a loop
+    @test @filecheck CUDA.code_ptx(Tuple{CuDeviceArray{Float32,1,AS.Global},
+                                         CuDeviceArray{Float32,1,AS.Global}, Int};
+                                   kernel=true) do a, b, n
+        @check_not ".local"
+        i = threadIdx().x
+        src, dst = a, b
+        for _ in 1:n
+            @inbounds dst[i] = src[i] * 2f0
+            src, dst = dst, src
+        end
         return
     end
 end
