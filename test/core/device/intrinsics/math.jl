@@ -255,6 +255,36 @@ using SpecialFunctions
             @test Array(out) == zeros(T, 2)
         end
 
+        @testset "$(name)_($T)" for (name, g) in ((:sqrt, sqrt), (:rcp, inv)),
+                                     T in (Float32, Float64)
+            # inexact inputs of both signs and varying magnitude, each mode compared with
+            # the exact result rounded in that direction
+            x = (rand(T, 1024) .- T(0.5)) .* T(2) .^ rand(-20:20, 1024)
+            name === :sqrt && (x = abs.(x))
+            results = map(((:rn, RoundNearest), (:rz, RoundToZero),
+                           (:rm, RoundDown), (:rp, RoundUp))) do (rnd, r)
+                f = getfield(CUDA, Symbol(name, :_, rnd))
+                y = CuArray{T}(undef, length(x))
+                y .= f.(CuArray(x))
+                expected = setprecision(BigFloat, 256) do
+                    setrounding(() -> T.(g.(BigFloat.(x)), r), BigFloat, r)
+                end
+                @test Array(y) == expected
+                Array(y)
+            end
+            @test results[3] != results[4]
+        end
+
+        @testset "Float32(::Float64, $r)" for r in (RoundNearest, RoundToZero, RoundDown, RoundUp)
+            x = (rand(1024) .- 0.5) .* 2.0 .^ rand(-20:20, 1024)
+            @test Array(Float32.(CuArray(x), r)) == Float32.(x, r)
+
+            kernel(y, x) = (y[] = Float32(x, r); nothing)
+            ptx = sprint(io->@device_code_ptx io=io @cuda launch=false kernel(CuArray{Float32}(undef, 1), 1.0))
+            rnd = r == RoundNearest ? "rn" : r == RoundToZero ? "rz" : r == RoundDown ? "rm" : "rp"
+            @test occursin("cvt.$rnd.f32.f64", ptx)
+        end
+
         @testset "sub_($T)" for T in (Float32, Float64)
             # Pick a y whose addition to x is inexact so we can see directed
             # rounding. 1.0 - 2^-(prec+1) is exactly halfway between
