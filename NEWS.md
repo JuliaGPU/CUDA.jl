@@ -24,6 +24,13 @@ cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
 versioning. Names that were inconsistent have been renamed, and the old names are
 deprecated (see *Deprecations* below).
 
+Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
+returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
+soon as the host has received the call, which is handled by the next synchronization at the
+latest. The calls are handled by a dedicated host thread, so they make progress even while
+Julia's own threads are blocked in CUDA calls
+([#3243](https://github.com/JuliaGPU/CUDA.jl/pull/3243)).
+
 *Technically breaking changes*:
 
 - `svd`, `svd!`, `svdvals` and `svdvals!` of a `CuMatrix` default to QR iteration
