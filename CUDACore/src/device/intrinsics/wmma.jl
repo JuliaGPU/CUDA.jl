@@ -122,10 +122,15 @@ The supported combinations are:
 | `Float16`       | `Float16`, `Float32` | `Float16`, `Float32` | `(16, 16, 16)`, `(32, 8, 16)`, `(8, 32, 16)` | 7.0                |
 | `Int8`, `UInt8` | `Int32`              | `Int32`              | `(16, 16, 16)`, `(32, 8, 16)`, `(8, 32, 16)` | 7.2                |
 | `BFloat16`      | `Float32`            | `Float32`            | `(16, 16, 16)`, `(32, 8, 16)`, `(8, 32, 16)` | 8.0                |
+| `Float32` (TF32)| `Float32`            | `Float32`            | `(16, 16, 8)`                              | 8.0                |
 | `Float64`       | `Float64`            | `Float64`            | `(8, 8, 4)`                                | 8.0                |
 
 All WMMA operations take a `Config` argument. Loads and [`WMMA.fill_c`](@ref) only use its
 shape; the element types come from the pointer or value.
+
+`Float32` matrices ``A`` and ``B`` are multiplied in TensorFloat-32 precision, which has the
+range of `Float32` and the precision of `Float16`: [`WMMA.mma`](@ref) rounds their elements
+to the nearest TF32 value (ties away from zero).
 
 # Examples
 ```jldoctest
@@ -144,6 +149,7 @@ struct Config{M, N, K, d_type} end
 const ptx_types = Dict(
     :f16  => (Float16,  NTuple{2, VecElement{Float16}}),
     :bf16 => (BFloat16, UInt32),
+    :tf32 => (Float32,  UInt32),
     :f32  => (Float32,  Float32),
     :f64  => (Float64,  Float64),
     :s8   => (Int8,     UInt32),
@@ -158,6 +164,7 @@ const ops = [
     (shapes=cube,        ab=[:f16],      c=[:f16, :f32], d=[:f16, :f32], sm=70, rounding=false),
     (shapes=cube,        ab=[:s8, :u8],  c=[:s32],       d=[:s32],       sm=72, rounding=false),
     (shapes=cube,        ab=[:bf16],     c=[:f32],       d=[:f32],       sm=80, rounding=false),
+    (shapes=[(16, 16, 8)], ab=[:tf32],   c=[:f32],       d=[:f32],       sm=80, rounding=false),
     (shapes=[(8, 8, 4)], ab=[:f64],      c=[:f64],       d=[:f64],       sm=80, rounding=true),
 ]
 
@@ -224,6 +231,9 @@ uint(::Type{T}) where {T} = sizeof(T) == 1 ? UInt8 : UInt16
     end
 end
 
+# TF32 registers hold values in the Float32 encoding
+@inline unpack(::Type{Float32}, regs::NTuple{N, UInt32}) where {N} = map(r -> reinterpret(Float32, r), regs)
+
 @inline pack(::Type{R}, x::NTuple{N, R}) where {N, R} = x
 @inline pack(::Type{NTuple{2, VecElement{Float16}}}, x::NTuple{N, Float16}) where {N} =
     ntuple(i -> (VecElement(x[2i - 1]), VecElement(x[2i])), Val(N ÷ 2))
@@ -238,6 +248,11 @@ end
         reg
     end
 end
+# Values have to be converted to TF32 before an operation uses them (what the hardware does
+# with other Float32 values is implementation-defined): round like CUDA's `__float_to_tf32`.
+@inline pack(::Type{UInt32}, x::NTuple{N, Float32}) where {N} = map(tf32, x)
+@device_function @inline tf32(x::Float32) =
+    ccall("llvm.nvvm.f2tf32.rna", llvmcall, UInt32, (Float32,), x)
 
 ################################################################################
 # LOW LEVEL API
@@ -255,10 +270,11 @@ Wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.load.{matrix}.{layout
 # Placeholders
 - `{matrix}`: The matrix to load. Can be `a`, `b` or `c`.
 - `{layout}`: The storage layout for the matrix. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively.
-- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, and `m8n8k4` for `f64`.
+- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, `m16n16k8` for `tf32`, and `m8n8k4` for `f64`.
 - `{addr_space}`: The address space of `src_addr`. Can be empty (generic addressing), `shared` or `global`.
 - `{elem_type}`: The type of each element in the matrix. For `a` and `b` matrices, valid values are `f16` (half precision floating point),
-                `bf16` (bfloat16), `s8` (byte signed integer), `u8` (byte unsigned integer) and `f64` (double precision floating point).
+                `bf16` (bfloat16), `tf32` (TensorFloat-32, loaded from `Float32` values; see `llvm_wmma_mma` for the values it requires), `s8` (byte signed integer), `u8` (byte unsigned integer)
+                and `f64` (double precision floating point).
                 For `c` matrices, valid values are `f16`, `f32` (full precision floating point), `s32` (32-bit signed integer) and `f64`.
                 See [`WMMA.Config`](@ref) for the supported combinations.
 """
@@ -277,7 +293,7 @@ Wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.store.d.{layout}.stri
 
 # Placeholders
 - `{layout}`: The storage layout for the matrix. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively.
-- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, and `m8n8k4` for `f64`.
+- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, `m16n16k8` for `tf32` inputs, and `m8n8k4` for `f64`.
 - `{addr_space}`: The address space of `dst_addr`. Can be empty (generic addressing), `shared` or `global`.
 - `{elem_type}`: The type of each element in the matrix. Valid values are `f16` (half precision floating point), `f32` (full precision floating point),
                 `s32` (32-bit signed integer) and `f64` (double precision floating point).
@@ -302,8 +318,9 @@ For all other operations: wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{sh
 # Placeholders
 - `{a_layout}`: The storage layout for matrix ``A``. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively. Note that this must match the layout used in the load operation.
 - `{b_layout}`: The storage layout for matrix ``B``. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively. Note that this must match the layout used in the load operation.
-- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, and `m8n8k4` for `f64`.
-- `{a_elem_type}`: The type of each element in the ``A`` matrix. Valid values are `s8` (byte signed integer), `u8` (byte unsigned integer) and `bf16` (bfloat16).
+- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, `m16n16k8` for `tf32`, and `m8n8k4` for `f64`.
+- `{a_elem_type}`: The type of each element in the ``A`` matrix. Valid values are `s8` (byte signed integer), `u8` (byte unsigned integer), `bf16` (bfloat16)
+                  and `tf32` (TensorFloat-32: the registers hold TF32 values in the `Float32` encoding, e.g. converted with `cvt.rna.tf32.f32`).
 - `{d_elem_type}`: The type of each element in the resultant ``D`` matrix. Valid values are `f16` (half precision floating point) and `f32` (full precision floating point).
 - `{c_elem_type}`: The type of each element in the ``C`` matrix. Valid values are `f16` (half precision floating point) and `f32` (full precision floating point).
 - `{rnd}`: The rounding mode of an `f64` operation: `rn` (to nearest even), `rz` (toward zero), `rm` (toward `-Inf`) or `rp` (toward `+Inf`).

@@ -68,6 +68,8 @@ deprecated (see *Deprecations* below).
 - WMMA's CUDA C-like API supports `Int8` and `UInt8` matrices with `Int32` accumulators
   (compute capability 7.2), and `BFloat16` matrices with the shapes 32×8×16 and 8×32×16,
   which failed at run time.
+- WMMA supports TensorFloat-32: `Float32` input matrices with the shape 16×16×8
+  (`WMMA.Config{16, 16, 8, Float32}`), on devices of compute capability 8.0 or higher.
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
   ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a

@@ -20,18 +20,25 @@ const wmma_ops = [
     (shapes=cube,        ab=["f16"],      c=["f16", "f32"], d=["f16", "f32"], cap=v"7.0"),
     (shapes=cube,        ab=["s8", "u8"], c=["s32"],        d=["s32"],        cap=v"7.2"),
     (shapes=cube,        ab=["bf16"],     c=["f32"],        d=["f32"],        cap=v"8.0"),
+    (shapes=[(16, 16, 8)], ab=["tf32"],   c=["f32"],        d=["f32"],        cap=v"8.0"),
     (shapes=[(8, 8, 4)], ab=["f64"],      c=["f64"],        d=["f64"],        cap=v"8.0"),
 ]
 
-const element_type = Dict("f16" => Float16, "bf16" => BFloat16, "f32" => Float32,
+const element_type = Dict("f16" => Float16, "bf16" => BFloat16, "tf32" => Float32, "f32" => Float32,
                           "f64" => Float64, "s8" => Int8, "u8" => UInt8, "s32" => Int32)
 
 # the type of the registers the wrappers take and return
 const register_type = Dict("f16" => NTuple{2, VecElement{Float16}}, "bf16" => UInt32,
-                           "s8" => UInt32, "u8" => UInt32, "s32" => Int32,
+                           "tf32" => UInt32, "s8" => UInt32, "u8" => UInt32, "s32" => Int32,
                            "f32" => Float32, "f64" => Float64)
 
 geometry((M, N, K)) = "m$(M)n$(N)k$(K)"
+
+# TF32 has the precision of Float16
+tolerance(ptx) = Base.rtoldefault(ptx == "tf32" ? Float16 : element_type[ptx])
+
+# the nearest TF32 value of a Float32, ties away from zero, as the wrappers require
+tf32(x::Float32) = reinterpret(Float32, (reinterpret(UInt32, x) + 0x1000) & 0xffffe000)
 
 # the dimensions of each matrix of an M×N×K operation
 dims(mat, (M, N, K)) = mat == "a" ? (M, K) : mat == "b" ? (K, N) : (M, N)
@@ -172,6 +179,9 @@ random_bits(T, sz) = collect(reinterpret(T, rand(Dict(1 => UInt8, 2 => UInt16, 4
         AB, C, D = element_type[ab], element_type[c], element_type[d]
         a = rand(AB, dims("a", shape))
         b = rand(AB, dims("b", shape))
+        if ab == "tf32"
+            a, b = tf32.(a), tf32.(b)
+        end
         c_mat = rand(C, dims("c", shape))
 
         function kernel(a_dev, b_dev, c_dev, d_dev)
@@ -191,7 +201,7 @@ random_bits(T, sz) = collect(reinterpret(T, rand(Dict(1 => UInt8, 2 => UInt16, 4
             # widen to prevent the 8-bit inputs from overflowing
             @test Int32.(a) * Int32.(b) + c_mat == Array(d_dev)
         else
-            @test Float64.(a) * Float64.(b) + Float64.(c_mat) ≈ Array(d_dev) rtol=Base.rtoldefault(AB)
+            @test Float64.(a) * Float64.(b) + Float64.(c_mat) ≈ Array(d_dev) rtol=tolerance(ab)
         end
     end
 end
@@ -295,7 +305,7 @@ end
             if mac
                 expected += β * Float64.(c_mat)
             end
-            @test expected ≈ result rtol=Base.rtoldefault(AB)
+            @test expected ≈ result rtol=tolerance(ab)
         end
         @test Array(lengths) == [fragment_length("a", ab, shape), fragment_length("b", ab, shape),
                                  fragment_length("c", c, shape), fragment_length("d", d, shape)]
@@ -336,6 +346,26 @@ end
 end
 
 ################################################################################
+
+if capability(device()) >= v"8.0"
+@testset "CUDA C-like API (TF32 rounding)" begin
+    # `mma` rounds Float32 inputs to TF32 to nearest, ties away from zero: 1 + 2^-11 is
+    # halfway between 1 and 1 + 2^-10, and truncating or rounding to even would give 1.
+    # Add it after loading, to check that `mma` itself rounds.
+    function kernel_tf32(a, b, d)
+        conf = Config{16, 16, 8, Float32}
+        a_frag = load_a(pointer(a), 16, ColMajor, conf) .+ 2f0^-11
+        b_frag = load_b(pointer(b), 8, ColMajor, conf)
+        d_frag = mma(a_frag, b_frag, fill_c(0f0, conf), conf)
+        store_d(pointer(d), d_frag, 16, ColMajor, conf)
+        return
+    end
+    b = Float32[k == n for k in 1:8, n in 1:16]
+    d = CUDA.zeros(Float32, 16, 16)
+    @cuda threads=32 kernel_tf32(CUDA.ones(Float32, 16, 8), CuArray(b), d)
+    @test Array(d) == [n <= 8 ? 1 + 2f0^-10 : 0f0 for m in 1:16, n in 1:16]
+end
+end
 
 if capability(device()) >= v"8.0"
 @testset "CUDA C-like API (Float64 rounding)" begin
@@ -431,6 +461,19 @@ end
 end
 
 ################################################################################
+
+@testset "TF32 codegen" begin
+    @test @filecheck CUDA.code_ptx((CuDeviceArray{Float32,1,CUDA.AS.Global},); arch=sm"80") do d
+        @check "cvt.rna.tf32.f32"
+        @check "{{wmma.mma.sync(.aligned)?.col.row.m16n16k8.f32.tf32}}"
+        conf = WMMA.Config{16, 16, 8, Float32}
+        a_frag = WMMA.load_a(pointer(d), 16, WMMA.ColMajor, conf)
+        b_frag = WMMA.load_b(pointer(d), 16, WMMA.RowMajor, conf)
+        d_frag = WMMA.mma(a_frag, b_frag, WMMA.fill_c(0f0, conf), conf)
+        WMMA.store_d(pointer(d), d_frag, 16, WMMA.ColMajor, conf)
+        return
+    end
+end
 
 @testset "Codegen addressing" begin
     @testset "Global" begin
