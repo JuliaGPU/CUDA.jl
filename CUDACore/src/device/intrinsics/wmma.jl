@@ -2,504 +2,14 @@ export WMMA
 module WMMA
 
 import ..LLVM
-using ..CUDACore: AS, @device_function, require_sm_70, require_sm_72, require_sm_80
+using ..CUDACore: AS, GPUCompiler, @device_function, @device_override,
+                  require_sm_70, require_sm_72, require_sm_80
 using Core: LLVMPtr
 using BFloat16s: BFloat16
 
 ################################################################################
-# CONSTANTS
+# TYPES
 ################################################################################
-
-# Maps PTX types to Julia array types
-const map_ptx_to_jl_array = Dict(
-                                 "u8"  => UInt8,
-                                 "s8"  => Int8,
-                                 "s32" => Int32,
-                                 "f16" => Float16,
-                                 "bf16" => BFloat16,
-                                 "f32" => Float32,
-                                 "f64" => Float64
-                                )
-
-# Maps PTX types to Julia fragment types
-const map_ptx_to_jl_frag = Dict(
-                                "u8"  => UInt32,
-                                "s8"  => UInt32,
-                                "s32" => Int32,
-                                "f16" => NTuple{2, VecElement{Float16}},
-                                "bf16" => UInt32,
-                                "f32" => Float32,
-                                "f64" => Float64
-                               )
-
-# Maps matrix & PTX types to fragment sizes
-const map_frag_sizes = Dict(
-                            # A
-                            "a.u8.m16n16k16"  => 2,
-                            "a.u8.m8n32k16"   => 1,
-                            "a.u8.m32n8k16"   => 4,
-
-                            "a.s8.m16n16k16"  => 2,
-                            "a.s8.m8n32k16"   => 1,
-                            "a.s8.m32n8k16"   => 4,
-
-                            "a.f16.m16n16k16" => 8,
-                            "a.f16.m8n32k16"  => 8,
-                            "a.f16.m32n8k16"  => 8,
-
-                            "a.bf16.m16n16k16" => 4,
-                            "a.bf16.m8n32k16"  => 2,
-                            "a.bf16.m32n8k16"  => 8,
-
-                            "a.f64.m8n8k4"    => 1,
-                            # B
-                            "b.u8.m16n16k16"  => 2,
-                            "b.u8.m8n32k16"   => 4,
-                            "b.u8.m32n8k16"   => 1,
-
-                            "b.s8.m16n16k16"  => 2,
-                            "b.s8.m8n32k16"   => 4,
-                            "b.s8.m32n8k16"   => 1,
-
-                            "b.f16.m16n16k16" => 8,
-                            "b.f16.m8n32k16"  => 8,
-                            "b.f16.m32n8k16"  => 8,
-
-                            "b.bf16.m16n16k16" => 4,
-                            "b.bf16.m8n32k16"  => 8,
-                            "b.bf16.m32n8k16"  => 2,
-
-                            "b.f64.m8n8k4"    => 1,
-                            # C
-                            "c.s32.m16n16k16" => 8,
-                            "c.s32.m8n32k16"  => 8,
-                            "c.s32.m32n8k16"  => 8,
-
-                            "c.f16.m16n16k16" => 4,
-                            "c.f16.m8n32k16"  => 4,
-                            "c.f16.m32n8k16"  => 4,
-
-                            "c.f32.m16n16k16" => 8,
-                            "c.f32.m8n32k16"  => 8,
-                            "c.f32.m32n8k16"  => 8,
-
-                            # f64 fragment sizes follow the signatures of LLVM's intrinsics
-                            # (WMMA_REGS in llvm/include/llvm/IR/IntrinsicsNVVM.td)
-                            "c.f64.m8n8k4"    => 2,
-                            # D
-                            "d.s32.m16n16k16" => 8,
-                            "d.s32.m8n32k16"  => 8,
-                            "d.s32.m32n8k16"  => 8,
-
-                            "d.f16.m16n16k16" => 4,
-                            "d.f16.m8n32k16"  => 4,
-                            "d.f16.m32n8k16"  => 4,
-
-                            "d.f32.m16n16k16" => 8,
-                            "d.f32.m8n32k16"  => 8,
-                            "d.f32.m32n8k16"  => 8,
-
-                            "d.f64.m8n8k4"    => 2,
-                           )
-
-# Maps PTX AS to CUDA.AS
-const map_ptx_as_to_as_ty = Dict(
-                                 ""       => AS.Generic,
-                                 "shared" => AS.Shared,
-                                 "global" => AS.Global
-                                )
-
-# Valid WMMA Operation configurations: Shape (M,N,K), Matrix, Element Type
-
-# Half-Precision Floating Point
-const ldst_half_ab_ops = [(16,16,16), (32,8,16), (8,32,16)], ["a", "b"], ["f16"]
-const ldst_half_cd_ops = [(16,16,16), (32,8,16), (8,32,16)], ["c", "d"], ["f16", "f32"]
-const wmma_half_ops    = [(16,16,16), (32,8,16), (8,32,16)], ["f16"], ["f16", "f32"], ["f16", "f32"]
-# Integer
-const ldst_int_ab_ops = [(16,16,16), (32,8,16), (8,32,16)], ["a", "b"], ["u8", "s8"]
-const ldst_int_cd_ops = [(16,16,16), (32,8,16), (8,32,16)], ["c", "d"], ["s32"]
-const wmma_int_ops    = [(16,16,16), (32,8,16), (8,32,16)], ["s8", "u8"], ["s32"], ["s32"]
-# BFloat16 (requires Ampere+, only f32 accumulator supported)
-const ldst_bf16_ab_ops = [(16,16,16), (32,8,16), (8,32,16)], ["a", "b"], ["bf16"]
-const wmma_bf16_ops    = [(16,16,16), (32,8,16), (8,32,16)], ["bf16"], ["f32"], ["f32"]
-# Double-precision (requires sm_80+; only m8n8k4, only f64 accumulator)
-const ldst_double_ab_ops = [(8, 8, 4)], ["a", "b"], ["f64"]
-const ldst_double_cd_ops = [(8, 8, 4)], ["c", "d"], ["f64"]
-const wmma_double_ops    = [(8, 8, 4)], ["f64"], ["f64"], ["f64"]
-
-const all_ldst_ops = vcat(ldst_half_ab_ops, ldst_half_cd_ops,
-                          ldst_int_ab_ops,  ldst_int_cd_ops, ldst_bf16_ab_ops,
-                          ldst_double_ab_ops, ldst_double_cd_ops)
-const all_wmma_ops = vcat(wmma_half_ops, wmma_int_ops, wmma_bf16_ops, wmma_double_ops)
-
-# Maps rounding modes to the rounding modifiers of MMA operations. Only f64 MMA supports
-# them; its intrinsic without a modifier rounds to nearest, like `rn`, so it isn't wrapped.
-const map_rounding_to_str = Dict(
-                                 :Nearest => "rn",
-                                 :ToZero  => "rz",
-                                 :Down    => "rm",
-                                 :Up      => "rp"
-                                )
-wmma_rounding_modes(d_elem_type) = d_elem_type == "f64" ? values(map_rounding_to_str) : [""]
-
-# Valid WMMA operation shapes
-const valid_shapes = [(16, 16, 16), (32, 8, 16), (8, 32, 16), (8, 8, 4)]
-
-################################################################################
-# HELPER FUNCTIONS
-################################################################################
-
-# Returns shape information as a string
-function get_hl_shape(M, N, K)
-    if (M, N, K) in valid_shapes
-        return "m$(M)n$(N)k$(K)"
-    end
-    error("Invalid shape for WMMA: (M, N, K) = ($M, $N, $K)")
-end
-
-# Returns (Julia array type, Julia fragment type, fragment size)
-get_frag_info(matrix, ptx_el_type, shape) = (
-        map_ptx_to_jl_array[ptx_el_type],
-        map_ptx_to_jl_frag[ptx_el_type],
-        map_frag_sizes["$matrix.$ptx_el_type.$shape"]
-        )
-
-get_addrspace_info(addr_space) = convert(Int, map_ptx_as_to_as_ty[addr_space])
-
-# Fix for https://github.com/JuliaGPU/CUDAnative.jl/issues/587.
-# Instead of ccall'ing the intrinsics with NTuple{N, T} (which gets lowered to
-# [N x llvmT]), we generate custom structs LLVMStructN{T}, containing N fields
-# of type T, and use those as return type. After
-# https://github.com/JuliaLang/julia/pull/34996, these structs are lowered to
-# { llvmT, llvmT, ... }, which is the return type LLVM expects.
-for N in unique(values(map_frag_sizes))
-    struct_ty = Symbol("LLVMStruct$N")
-
-    @eval struct $struct_ty{T}
-        Base.Cartesian.@nexprs $N i -> x_i::T
-    end
-
-    @eval Base.convert(::Type{NTuple{$N, T}}, x::$struct_ty{T}) where {T} = ntuple(i -> getfield(x, i), $N)
-end
-
-################################################################################
-# LOW LEVEL API
-################################################################################
-
-# -----------
-# Matrix load
-# -----------
-
-@doc """
-    WMMA.llvm_wmma_load_{matrix}_{layout}_{shape}_{addr_space}_stride_{elem_type}(src_addr, stride)
-
-Wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.load.{matrix}.sync.{layout}.{shape}.{addr_space}.stride.{elem_type}`.
-
-# Arguments
-- `src_addr`: The memory address to load from.
-- `stride`: The leading dimension of the matrix, in numbers of elements.
-
-# Placeholders
-- `{matrix}`: The matrix to load. Can be `a`, `b` or `c`.
-- `{layout}`: The storage layout for the matrix. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively.
-- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16`, `m8n32k16`, and `m8n8k4` (only for `f64`).
-- `{addr_space}`: The address space of `src_addr`. Can be empty (generic addressing), `shared` or `global`.
-- `{elem_type}`: The type of each element in the matrix. For `a` and `b` matrices, valid values are `u8` (byte unsigned integer),
-                `s8` (byte signed integer), `f16` (half precision floating point), `bf16` (bfloat16) and `f64` (double precision
-                floating point). For `c` and `d` matrices, valid values are `s32` (32-bit signed integer), `f16` (half precision
-                floating point), `f32` (full precision floating point) and `f64` (double precision floating point).
-"""
-llvm_wmma_load() = error("Cannot call llvm_wmma_load without values for placeholders!")
-export llvm_wmma_load
-
-for ops in all_ldst_ops,
-    mnk in ops[1],
-    mat in ops[2],
-    elem_type in ops[3],
-    layout in ["col", "row"],
-    addr_space in ["", "shared", "global"],
-    stride in ["stride"]
-
-    shape = get_hl_shape(mnk[1], mnk[2], mnk[3])
-    # TODO: Non-stride versions?
-
-    addr_space_int = get_addrspace_info(addr_space)
-
-    # Name of the Julia wrapper function
-    func_name = Symbol(join(filter(!isempty, ["llvm", "wmma", "load", mat, layout, shape, addr_space, stride, elem_type]), "_"))
-
-    # Name of the LLVM intrinsic
-    llvm_intr = "llvm.nvvm.wmma.$shape.load.$mat.$layout.stride.$elem_type.p$(addr_space_int)"
-    if LLVM.version() < v"17"
-        llvm_intr *= "i8"
-    end
-
-    # Determine types + size for this (matrix, elem_type) combination
-    arr_ty, frag_ty, sz = get_frag_info(mat, elem_type, shape)
-
-    ccall_name = "$llvm_intr"
-
-    ptr_ty = :(LLVMPtr{$arr_ty, $addr_space_int})
-    req = elem_type in ("bf16", "f64") ? :(require_sm_80()) :
-          elem_type in ("u8", "s8", "s32") ? :(require_sm_72()) : :(require_sm_70())
-
-    if sz == 1
-        @eval @device_function function $func_name(src_addr, stride)
-            $req
-            tuple(ccall($ccall_name, llvmcall, $frag_ty,
-                        ($ptr_ty, Int32), src_addr, stride))
-        end
-    else
-        struct_ty = Symbol("LLVMStruct$sz")
-        @eval @device_function function $func_name(src_addr, stride)
-            $req
-            convert(NTuple{$sz, $frag_ty},
-                    ccall($ccall_name, llvmcall, $struct_ty{$frag_ty},
-                          ($ptr_ty, Int32), src_addr, stride))
-        end
-    end
-    @eval export $func_name
-    @eval @doc (@doc llvm_wmma_load) $func_name
-end
-
-# ------------
-# Matrix store
-# ------------
-
-@doc """
-    WMMA.llvm_wmma_store_d_{layout}_{shape}_{addr_space}_stride_{elem_type}(dst_addr, data, stride)
-
-Wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.store.d.sync.{layout}.{shape}.{addr_space}.stride.{elem_type}`.
-
-# Arguments
-- `dst_addr`: The memory address to store to.
-- `data`: The ``D`` fragment to store.
-- `stride`: The leading dimension of the matrix, in numbers of elements.
-
-# Placeholders
-- `{layout}`: The storage layout for the matrix. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively.
-- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16`, `m8n32k16`, and `m8n8k4` (only for `f64`).
-- `{addr_space}`: The address space of `src_addr`. Can be empty (generic addressing), `shared` or `global`.
-- `{elem_type}`: The type of each element in the matrix. Valid values are `s32` (32-bit signed integer), `f16` (half precision
-                floating point), `f32` (full precision floating point) and `f64` (double precision floating point).
-"""
-llvm_wmma_store() = error("Cannot call llvm_wmma_store without values for placeholders!")
-export llvm_wmma_store
-
-    for ops in all_ldst_ops,
-        mnk in ops[1],
-        mat in ops[2],
-        elem_type in ops[3],
-        layout in ["col", "row"],
-        addr_space in ["", "shared", "global"],
-        stride in ["stride"]
-
-    if mat != "d"
-        continue
-    end
-
-    shape = get_hl_shape(mnk[1], mnk[2], mnk[3])
-
-    # TODO: Non-stride versions?
-
-    addr_space_int = get_addrspace_info(addr_space)
-
-    # Name of the Julia wrapper function
-    func_name = Symbol(join(filter(!isempty, ["llvm", "wmma", "store", mat, layout, shape, addr_space, stride, elem_type]), "_"))
-
-    # Name of the LLVM intrinsic
-    llvm_intr = "llvm.nvvm.wmma.$shape.store.$mat.$layout.stride.$elem_type.p$(addr_space_int)"
-    if LLVM.version() < v"17"
-        llvm_intr *= "i8"
-    end
-
-    # Determine types + size for this (matrix, elem_type) combination
-    arr_ty, frag_ty, sz = get_frag_info(mat, elem_type, shape)
-
-    ccall_name = "$llvm_intr"
-    frag_types = ntuple(i -> frag_ty, sz)
-    frag_vars = ntuple(i -> :(data[$i]), sz)
-
-    ptr_ty = :(LLVMPtr{$arr_ty, $addr_space_int})
-    req = elem_type == "f64" ? :(require_sm_80()) :
-          elem_type == "s32" ? :(require_sm_72()) : :(require_sm_70())
-
-    @eval @device_function function $func_name(dst_addr, data, stride)
-        $req
-        ccall($ccall_name, llvmcall, Nothing,
-              ($ptr_ty, $(frag_types...), Int32), dst_addr, $(frag_vars...), stride)
-    end
-    @eval export $func_name
-    @eval @doc (@doc llvm_wmma_store) $func_name
-end
-
-# --------------------------
-# Matrix multiply accumulate
-# --------------------------
-
-@doc """
-    WMMA.llvm_wmma_mma_{a_layout}_{b_layout}_{shape}_{d_elem_type}_{c_elem_type}(a, b, c) or
-    WMMA.llvm_wmma_mma_{a_layout}_{b_layout}_{shape}_{a_elem_type}(a, b, c) or
-    WMMA.llvm_wmma_mma_{a_layout}_{b_layout}_{shape}_f64_{rnd}(a, b, c)
-
-For `f16` inputs: wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.mma.{a_layout}.{b_layout}.{d_elem_type}.{c_elem_type}`
-For `f64` operations: wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.mma.{a_layout}.{b_layout}.{rnd}.f64`
-For all other operations: wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.mma.{a_layout}.{b_layout}.{a_elem_type}`
-
-# Arguments
-- `a`: The WMMA fragment corresponding to the matrix ``A``.
-- `b`: The WMMA fragment corresponding to the matrix ``B``.
-- `c`: The WMMA fragment corresponding to the matrix ``C``.
-
-# Placeholders
-- `{a_layout}`: The storage layout for matrix ``A``. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively. Note that this must match the layout used in the load operation.
-- `{b_layout}`: The storage layout for matrix ``B``. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively. Note that this must match the layout used in the load operation.
-- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16`, `m8n32k16`, and `m8n8k4` (only for `f64`).
-- `{a_elem_type}`: The type of each element in the ``A`` matrix. Valid values are `u8` (byte unsigned integer), `s8` (byte signed integer), and `bf16` (bfloat16).
-- `{d_elem_type}`: The type of each element in the resultant ``D`` matrix. Valid values are `f16` (half precision floating point) and `f32` (full precision floating point).
-- `{c_elem_type}`: The type of each element in the ``C`` matrix. Valid values are `f16` (half precision floating point) and `f32` (full precision floating point).
-- `{rnd}`: The rounding mode of an `f64` operation: `rn` (to nearest even), `rz` (toward zero), `rm` (toward `-Inf`) or `rp` (toward `+Inf`).
-
-!!! warning
-
-    Remember that the shape, type and layout of all operations (be it MMA, load or store) **MUST** match.
-    Otherwise, the behaviour is undefined!
-"""
-llvm_wmma_mma() = error("Cannot call llvm_wmma_mma without values for placeholders!")
-export llvm_wmma_mma
-
-for ops in all_wmma_ops,
-    a_layout in ["col", "row"],
-    b_layout in ["col", "row"],
-    mnk in ops[1],
-    d_elem_type in ops[4],
-    c_elem_type in ops[3],
-    b_elem_type in ops[2],
-    rnd in wmma_rounding_modes(d_elem_type)
-
-    a_elem_type = b_elem_type
-    shape = get_hl_shape(mnk[1], mnk[2], mnk[3])
-
-    # Name of the LLVM intrinsic
-    # If integer/sub-byte/bit/bf16 A/B types, name is determined by A/B types
-    if d_elem_type == "s32" || a_elem_type == "bf16"
-        llvm_intr = "llvm.nvvm.wmma.$shape.mma.$a_layout.$b_layout.$a_elem_type"
-        # Name of the Julia wrapper function
-        func_name = Symbol(join(filter(!isempty, ["llvm", "wmma", "mma", a_layout, b_layout, shape, a_elem_type]), "_"))
-    elseif d_elem_type == "f64" # f64: single element type, plus the rounding modifier
-        llvm_intr = "llvm.nvvm.wmma.$shape.mma.$a_layout.$b_layout.$rnd.f64"
-        func_name = Symbol(join(["llvm", "wmma", "mma", a_layout, b_layout, shape, "f64", rnd], "_"))
-    else # f16: Name defined by D/C types
-        llvm_intr = "llvm.nvvm.wmma.$shape.mma.$a_layout.$b_layout.$d_elem_type.$c_elem_type"
-        # Name of the Julia wrapper function
-        func_name = Symbol(join(filter(!isempty, ["llvm", "wmma", "mma", a_layout, b_layout, shape, d_elem_type, c_elem_type]), "_"))
-    end
-
-    # Determine types + size for the (matrix, elem_type) combinations for matrix A, B, C and D
-    a_arr_ty, a_frag_ty, a_sz = get_frag_info("a", a_elem_type, shape)
-    b_arr_ty, b_frag_ty, b_sz = get_frag_info("b", b_elem_type, shape)
-    c_arr_ty, c_frag_ty, c_sz = get_frag_info("c", c_elem_type, shape)
-    d_arr_ty, d_frag_ty, d_sz = get_frag_info("d", d_elem_type, shape)
-
-    ccall_name = "$llvm_intr"
-
-    a_types = ntuple(i -> a_frag_ty, a_sz)
-    b_types = ntuple(i -> b_frag_ty, b_sz)
-    c_types = ntuple(i -> c_frag_ty, c_sz)
-
-    a_vars = ntuple(i -> :(a[$i]), a_sz)
-    b_vars = ntuple(i -> :(b[$i]), b_sz)
-    c_vars = ntuple(i -> :(c[$i]), c_sz)
-    req = a_elem_type in ("bf16", "f64") ? :(require_sm_80()) :
-          a_elem_type in ("u8", "s8") ? :(require_sm_72()) : :(require_sm_70())
-
-    if d_sz == 1
-        @eval @device_function function $func_name(a, b, c)
-            $req
-            tuple(ccall($ccall_name, llvmcall, $d_frag_ty,
-                        ($(a_types...), $(b_types...), $(c_types...)),
-                        $(a_vars...), $(b_vars...), $(c_vars...)))
-        end
-    else
-        struct_ty = Symbol("LLVMStruct$d_sz")
-        @eval @device_function function $func_name(a, b, c)
-            $req
-            convert(NTuple{$d_sz, $d_frag_ty},
-                    ccall($ccall_name, llvmcall, $struct_ty{$d_frag_ty},
-                          ($(a_types...), $(b_types...), $(c_types...)),
-                          $(a_vars...), $(b_vars...), $(c_vars...)))
-        end
-    end
-    @eval export $func_name
-    @eval @doc (@doc llvm_wmma_mma) $func_name
-end
-
-################################################################################
-# FLATTENING/UNFLATTENING LOGIC
-################################################################################
-
-# Base case (Float16, Float32, ...)
-flatten_recurse(typ, e) = [:($e)]
-unflatten_recurse(typ, e, idx) = :($e[$idx]), idx + 1
-
-# VecElements
-flatten_recurse(typ::Type{VecElement{T}}, e) where T = [:($e.value)]
-unflatten_recurse(typ::Type{VecElement{T}}, e, idx) where T = :(VecElement{$T}($e[$idx])), idx + 1
-
-# NTuples
-function flatten_recurse(typ::Type{T}, e) where {T <: NTuple}
-    ret = Expr[]
-
-    for (i, eltyp) in enumerate(typ.types)
-        append!(ret, flatten_recurse(eltyp, :($e[$i])))
-    end
-
-    return ret
-end
-
-function unflatten_recurse(typ::Type{T}, e, idx) where {T<:NTuple}
-    ret = Expr(:tuple)
-
-    for (i, eltyp) in enumerate(typ.types)
-        arg, idx = unflatten_recurse(eltyp, e, idx)
-        push!(ret.args, arg)
-    end
-
-    return ret, idx
-end
-
-@generated flatten(x::typ) where typ = Expr(:tuple, flatten_recurse(typ, :x)...)
-@generated unflatten(::Type{typ}, x) where typ = unflatten_recurse(typ, :x, 1)[1]
-
-# BFloat16 packing/unpacking (UInt32 contains 2x BFloat16)
-@inline function unpack_bf16(x::UInt32)
-    lo = reinterpret(BFloat16, UInt16(x & 0xFFFF))
-    hi = reinterpret(BFloat16, UInt16(x >> 16))
-    return (lo, hi)
-end
-
-@inline function pack_bf16(lo::BFloat16, hi::BFloat16)
-    return UInt32(reinterpret(UInt16, lo)) | (UInt32(reinterpret(UInt16, hi)) << 16)
-end
-
-@inline function flatten_bf16(x::NTuple{N, UInt32}) where N
-    ntuple(i -> begin
-        lo, hi = unpack_bf16(x[(i+1)÷2])
-        isodd(i) ? lo : hi
-    end, Val(2N))
-end
-
-@inline function unflatten_bf16(x::NTuple{N, BFloat16}) where N
-    ntuple(i -> pack_bf16(x[2i-1], x[2i]), Val(N÷2))
-end
-
-################################################################################
-# HIGH LEVEL (CUDA-STYLE API)
-################################################################################
-
-# -------------
-# WMMA fragment
-# -------------
 
 export FragmentLayout, RowMajor, ColMajor, Unspecified
 
@@ -540,36 +50,59 @@ struct Unspecified <: FragmentLayout end
 
 export MatrixA, MatrixB, Accumulator
 
+"""
+    WMMA.FragmentUse
+
+Abstract type that specifies the role of a fragment in the multiply-accumulate operation
+``D = A \\cdot B + C``: [`WMMA.MatrixA`](@ref), [`WMMA.MatrixB`](@ref) or
+[`WMMA.Accumulator`](@ref) (for ``C`` and ``D``).
+"""
 abstract type FragmentUse end
+
+"""
+    WMMA.MatrixA
+
+Type that represents a fragment of the matrix ``A``.
+"""
 struct MatrixA <: FragmentUse end
+
+"""
+    WMMA.MatrixB
+
+Type that represents a fragment of the matrix ``B``.
+"""
 struct MatrixB <: FragmentUse end
+
+"""
+    WMMA.Accumulator
+
+Type that represents a fragment of the matrix ``C`` or ``D``.
+"""
 struct Accumulator <: FragmentUse end
 
 
 export Fragment
 
 """
-    WMMA.Fragment
+    WMMA.Fragment{M, N, K, FS, T, L, U}
 
-Type that represents per-thread intermediate results of WMMA operations.
+Type that represents per-thread intermediate results of WMMA operations: the `FS` elements
+of type `T` that a thread holds of a matrix with use `U` (see [`WMMA.FragmentUse`](@ref))
+and layout `L`, in an operation of shape `(M, N, K)`.
 
 You can access individual elements using the `x` member or `[]` operator, but beware that the exact ordering of elements is unspecified.
+
+The number of elements `FS` is determined by the operation: the loads and [`WMMA.fill_c`](@ref) return fragments
+of the right size, and [`WMMA.mma`](@ref) and [`WMMA.store_d`](@ref) only accept those.
 """
 struct Fragment{M, N, K, FS, T, L <: FragmentLayout, U <: FragmentUse}
     x::NTuple{FS, T}
 end
 
-# ----------------------
-# WMMA fragment indexing
-# ----------------------
-
 for f in (:getindex, :setindex!, :firstindex, :lastindex)
     @eval Base.$f(frag::Fragment, args...) = $f(frag.x, args...)
 end
 
-# ------------------
-# WMMA configuration
-# ------------------
 
 export Config
 
@@ -580,11 +113,19 @@ Type that contains all information for WMMA operations that cannot be inferred f
 
 WMMA instructions calculate the matrix multiply-accumulate operation ``D = A \\cdot B + C``, where ``A`` is a ``M \\times K`` matrix,
 ``B`` a ``K \\times N`` matrix, and ``C`` and ``D`` are ``M \\times N`` matrices.
+`d_type` refers to the type of the elements of matrix ``D``.
 
-`d_type` refers to the type of the elements of matrix ``D``, and can be `Float16`, `Float32` or `Float64`.
-`Float64` requires the shape `(8, 8, 4)`, `Float64` matrices ``A``, ``B`` and ``C``, and compute capability 8.0 or higher.
+The supported combinations are:
 
-All WMMA operations take a `Config` argument.
+| ``A`` and ``B`` | ``C``                | ``D``                | `(M, N, K)`                                | Compute capability |
+|:----------------|:---------------------|:---------------------|:-------------------------------------------|:-------------------|
+| `Float16`       | `Float16`, `Float32` | `Float16`, `Float32` | `(16, 16, 16)`, `(32, 8, 16)`, `(8, 32, 16)` | 7.0                |
+| `Int8`, `UInt8` | `Int32`              | `Int32`              | `(16, 16, 16)`, `(32, 8, 16)`, `(8, 32, 16)` | 7.2                |
+| `BFloat16`      | `Float32`            | `Float32`            | `(16, 16, 16)`, `(32, 8, 16)`, `(8, 32, 16)` | 8.0                |
+| `Float64`       | `Float64`            | `Float64`            | `(8, 8, 4)`                                | 8.0                |
+
+All WMMA operations take a `Config` argument. Loads and [`WMMA.fill_c`](@ref) only use its
+shape; the element types come from the pointer or value.
 
 # Examples
 ```jldoctest
@@ -594,101 +135,198 @@ CUDACore.WMMA.Config{16, 16, 16, Float32}
 """
 struct Config{M, N, K, d_type} end
 
-# ---------
-# Constants
-# ---------
+################################################################################
+# SUPPORTED OPERATIONS
+################################################################################
 
-# Maps Julia array types to string
-const map_jl_array_to_str = Dict(val => key for (key, val) in map_ptx_to_jl_array)
+# PTX type => (element type in memory and in `Fragment.x`, type of the registers that the
+# LLVM intrinsics take and return)
+const ptx_types = Dict(
+    :f16  => (Float16,  NTuple{2, VecElement{Float16}}),
+    :bf16 => (BFloat16, UInt32),
+    :f32  => (Float32,  Float32),
+    :f64  => (Float64,  Float64),
+    :s8   => (Int8,     UInt32),
+    :u8   => (UInt8,    UInt32),
+    :s32  => (Int32,    Int32),
+)
 
-# Maps CUDA.AS types to string
-const map_as_ty_to_str = Dict(val => key for (key, val) in map_ptx_as_to_as_ty)
+# The supported operations, after NVVM_MMA_OPS.all_wmma_ops in LLVM's IntrinsicsNVVM.td,
+# with the compute capability they require. Only f64 operations take a rounding modifier.
+const cube = [(16, 16, 16), (32, 8, 16), (8, 32, 16)]
+const ops = [
+    (shapes=cube,        ab=[:f16],      c=[:f16, :f32], d=[:f16, :f32], sm=70, rounding=false),
+    (shapes=cube,        ab=[:s8, :u8],  c=[:s32],       d=[:s32],       sm=72, rounding=false),
+    (shapes=cube,        ab=[:bf16],     c=[:f32],       d=[:f32],       sm=80, rounding=false),
+    (shapes=[(8, 8, 4)], ab=[:f64],      c=[:f64],       d=[:f64],       sm=80, rounding=true),
+]
 
-# Maps layout types to string
-const map_layout_ty_to_str = Dict(
-                                  RowMajor => "row",
-                                  ColMajor => "col"
-                                 )
+const layouts = [:row => RowMajor, :col => ColMajor]
+const address_spaces = ["" => AS.Generic, "shared" => AS.Shared, "global" => AS.Global]
+const rounding_modifiers = [:rn => RoundNearest, :rz => RoundToZero, :rm => RoundDown, :rp => RoundUp]
 
-# Maps matrix & type to number of elements (size after flattening)
-const map_num_elems = Dict(
-                           ("a", Float16) => 16,
-                           ("b", Float16) => 16,
-                           ("a", BFloat16) => 8,
-                           ("b", BFloat16) => 8,
-                           ("c", Float16) => 8,
-                           ("c", Float32) => 8,
-                           ("d", Float16) => 8,
-                           ("d", Float32) => 8,
-                           # f64 m8n8k4: per-thread frag is already flat (no VecElement)
-                           ("a", Float64) => 1,
-                           ("b", Float64) => 1,
-                           ("c", Float64) => 2,
-                           ("d", Float64) => 2,
-                          )
+geometry((M, N, K)) = "m$(M)n$(N)k$(K)"
 
-# Maps matrix to its use
-const map_matrix_to_use = Dict(
-                               "a" => MatrixA,
-                               "b" => MatrixB,
-                               "c" => Accumulator,
-                               "d" => Accumulator
-                              )
+# The elements of a matrix that each thread holds: an equal share, except for f16 inputs,
+# which every thread holds 16 elements of.
+function fragment_length(mat, ptx, (M, N, K))
+    ptx === :f16 && mat in (:a, :b) && return 16
+    rows, cols = mat === :a ? (M, K) : mat === :b ? (K, N) : (M, N)
+    return rows * cols ÷ 32
+end
+function register_count(mat, ptx, shape)
+    T, R = ptx_types[ptx]
+    return fragment_length(mat, ptx, shape) * sizeof(T) ÷ sizeof(R)
+end
 
-# ----------------
-# Helper functions
-# ----------------
+# The fragments that can be loaded (a, b, c) or stored (d), with the least compute
+# capability of the operations that use them: f32 accumulators of f16 and bf16 operations
+# need sm_70, not sm_80.
+const fragments = let fragments = Dict{Tuple{Symbol, NTuple{3, Int}, Symbol}, Int}()
+    for op in ops, shape in op.shapes,
+        (mat, types) in (:a => op.ab, :b => op.ab, :c => op.c, :d => op.d), ptx in types
+        key = (mat, shape, ptx)
+        fragments[key] = min(get(fragments, key, op.sm), op.sm)
+    end
+    sort!(collect(fragments))
+end
 
-function get_hl_as_info(AS)
-    try
-        return map_as_ty_to_str[AS]
-    catch
-        error("Invalid address space for WMMA: $AS")
+################################################################################
+# REGISTERS
+################################################################################
+
+# The intrinsics return several registers as an LLVM struct, which only a Julia struct with
+# as many fields lowers to (an `NTuple` is an LLVM array). See CUDAnative.jl#587.
+for n in unique(register_count(mat, ptx, shape) for ((mat, shape, ptx), _) in fragments)
+    n == 1 && continue
+    name = Symbol(:Registers, n)
+    @eval struct $name{R}
+        $((:($(Symbol(:x, i))::R) for i in 1:n)...)
+    end
+    @eval @inline registers(x::$name) = $(Expr(:tuple, (:(x.$(Symbol(:x, i))) for i in 1:n)...))
+end
+@inline registers(x) = (x,)
+return_type(R, n) = n == 1 ? R : :($(Symbol(:Registers, n)){$R})
+
+# Fragments hold elements, the intrinsics take and return registers. Several 8- or 16-bit
+# elements are packed in a register, low bits first.
+const Packed = Union{Int8, UInt8, BFloat16}
+uint(::Type{T}) where {T} = sizeof(T) == 1 ? UInt8 : UInt16
+
+@inline unpack(::Type{T}, regs::NTuple{N, T}) where {N, T} = regs
+@inline unpack(::Type{Float16}, regs::NTuple{N, NTuple{2, VecElement{Float16}}}) where {N} =
+    ntuple(i -> regs[(i + 1) ÷ 2][2 - i % 2].value, Val(2N))
+@inline function unpack(::Type{T}, regs::NTuple{N, UInt32}) where {N, T <: Packed}
+    per = 4 ÷ sizeof(T)
+    ntuple(Val(N * per)) do i
+        reg = regs[(i - 1) ÷ per + 1]
+        reinterpret(T, (reg >> (8 * sizeof(T) * ((i - 1) % per))) % uint(T))
     end
 end
 
-function get_hl_layout(L)
-    try
-        return map_layout_ty_to_str[L]
-    catch
-        error("Invalid layout for WMMA: $L")
+@inline pack(::Type{R}, x::NTuple{N, R}) where {N, R} = x
+@inline pack(::Type{NTuple{2, VecElement{Float16}}}, x::NTuple{N, Float16}) where {N} =
+    ntuple(i -> (VecElement(x[2i - 1]), VecElement(x[2i])), Val(N ÷ 2))
+@inline function pack(::Type{UInt32}, x::NTuple{N, T}) where {N, T <: Packed}
+    per = 4 ÷ sizeof(T)
+    ntuple(Val(N ÷ per)) do i
+        reg = UInt32(0)
+        for j in 1:per
+            bits = reinterpret(uint(T), x[(i - 1) * per + j])
+            reg |= UInt32(bits) << (8 * sizeof(T) * (j - 1))
+        end
+        reg
     end
 end
 
-get_hl_mat_use(mat) = map_matrix_to_use[mat]
+################################################################################
+# LOW LEVEL API
+################################################################################
 
-function get_hl_rounding(R)
-    try
-        return map_rounding_to_str[R]
-    catch
-        error("Invalid rounding mode for WMMA: $R")
-    end
-end
+@doc """
+    WMMA.llvm_wmma_load_{matrix}_{layout}_{shape}_{addr_space}_stride_{elem_type}(src_addr, stride)
 
-function get_hl_frag_info(matrix, T, shape)
-    ptx_ty = nothing
+Wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.load.{matrix}.{layout}.stride.{elem_type}`.
 
-    try
-        ptx_ty = map_jl_array_to_str[T]
-    catch
-        error("Invalid element type for WMMA: $T")
-    end
+# Arguments
+- `src_addr`: The memory address to load from.
+- `stride`: The leading dimension of the matrix, in numbers of elements.
 
-    try
-        return (map_num_elems[(matrix, T)],
-                map_frag_sizes["$matrix.$ptx_ty.$shape"],
-                map_ptx_to_jl_frag[ptx_ty],
-                ptx_ty)
-    catch
-        error("Invalid type $T for matrix $matrix")
-    end
-end
+# Placeholders
+- `{matrix}`: The matrix to load. Can be `a`, `b` or `c`.
+- `{layout}`: The storage layout for the matrix. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively.
+- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, and `m8n8k4` for `f64`.
+- `{addr_space}`: The address space of `src_addr`. Can be empty (generic addressing), `shared` or `global`.
+- `{elem_type}`: The type of each element in the matrix. For `a` and `b` matrices, valid values are `f16` (half precision floating point),
+                `bf16` (bfloat16), `s8` (byte signed integer), `u8` (byte unsigned integer) and `f64` (double precision floating point).
+                For `c` matrices, valid values are `f16`, `f32` (full precision floating point), `s32` (32-bit signed integer) and `f64`.
+                See [`WMMA.Config`](@ref) for the supported combinations.
+"""
+llvm_wmma_load() = error("Cannot call llvm_wmma_load without values for placeholders!")
+export llvm_wmma_load
 
-# ---------
-# WMMA load
-# ---------
+@doc """
+    WMMA.llvm_wmma_store_d_{layout}_{shape}_{addr_space}_stride_{elem_type}(dst_addr, data, stride)
 
-export load_a, load_b, load_c
+Wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.store.d.{layout}.stride.{elem_type}`.
+
+# Arguments
+- `dst_addr`: The memory address to store to.
+- `data`: The ``D`` fragment to store.
+- `stride`: The leading dimension of the matrix, in numbers of elements.
+
+# Placeholders
+- `{layout}`: The storage layout for the matrix. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively.
+- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, and `m8n8k4` for `f64`.
+- `{addr_space}`: The address space of `dst_addr`. Can be empty (generic addressing), `shared` or `global`.
+- `{elem_type}`: The type of each element in the matrix. Valid values are `f16` (half precision floating point), `f32` (full precision floating point),
+                `s32` (32-bit signed integer) and `f64` (double precision floating point).
+"""
+llvm_wmma_store() = error("Cannot call llvm_wmma_store without values for placeholders!")
+export llvm_wmma_store
+
+@doc """
+    WMMA.llvm_wmma_mma_{a_layout}_{b_layout}_{shape}_{d_elem_type}_{c_elem_type}(a, b, c) or
+    WMMA.llvm_wmma_mma_{a_layout}_{b_layout}_{shape}_{a_elem_type}(a, b, c) or
+    WMMA.llvm_wmma_mma_{a_layout}_{b_layout}_{shape}_f64_{rnd}(a, b, c)
+
+For `f16` inputs: wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.mma.{a_layout}.{b_layout}.{d_elem_type}.{c_elem_type}`
+For `f64` operations: wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.mma.{a_layout}.{b_layout}.{rnd}.f64`
+For all other operations: wrapper around the LLVM intrinsic `@llvm.nvvm.wmma.{shape}.mma.{a_layout}.{b_layout}.{a_elem_type}`
+
+# Arguments
+- `a`: The WMMA fragment corresponding to the matrix ``A``.
+- `b`: The WMMA fragment corresponding to the matrix ``B``.
+- `c`: The WMMA fragment corresponding to the matrix ``C``.
+
+# Placeholders
+- `{a_layout}`: The storage layout for matrix ``A``. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively. Note that this must match the layout used in the load operation.
+- `{b_layout}`: The storage layout for matrix ``B``. Can be `row` or `col`, for row major (C style) or column major (Julia style), respectively. Note that this must match the layout used in the load operation.
+- `{shape}`: The overall shape of the MAC operation. Valid values are `m16n16k16`, `m32n8k16` and `m8n32k16`, and `m8n8k4` for `f64`.
+- `{a_elem_type}`: The type of each element in the ``A`` matrix. Valid values are `s8` (byte signed integer), `u8` (byte unsigned integer) and `bf16` (bfloat16).
+- `{d_elem_type}`: The type of each element in the resultant ``D`` matrix. Valid values are `f16` (half precision floating point) and `f32` (full precision floating point).
+- `{c_elem_type}`: The type of each element in the ``C`` matrix. Valid values are `f16` (half precision floating point) and `f32` (full precision floating point).
+- `{rnd}`: The rounding mode of an `f64` operation: `rn` (to nearest even), `rz` (toward zero), `rm` (toward `-Inf`) or `rp` (toward `+Inf`).
+
+See [`WMMA.Config`](@ref) for the supported combinations.
+
+!!! warning
+
+    Remember that the shape, type and layout of all operations (be it MMA, load or store) **MUST** match.
+    Otherwise, the behaviour is undefined!
+"""
+llvm_wmma_mma() = error("Cannot call llvm_wmma_mma without values for placeholders!")
+export llvm_wmma_mma
+
+################################################################################
+# CUDA C-LIKE API
+################################################################################
+
+export load_a, load_b, load_c, mma, store_d, fill_c
+
+function load_a end
+function load_b end
+function load_c end
 
 """
     WMMA.load_a(addr, stride, layout, config)
@@ -698,7 +336,7 @@ export load_a, load_b, load_c
 Load the matrix `a`, `b` or `c` from the memory location indicated by `addr`, and return the resulting [`WMMA.Fragment`](@ref).
 
 # Arguments
-- `addr`: The address to load the matrix from.
+- `addr`: The address to load the matrix from. Its element type determines that of the fragment.
 - `stride`: The leading dimension of the matrix pointed to by `addr`, specified in number of elements.
 - `layout`: The storage layout of the matrix. Possible values are [`WMMA.RowMajor`](@ref) and [`WMMA.ColMajor`](@ref).
 - `config`: The WMMA configuration that should be used for loading this matrix. See [`WMMA.Config`](@ref).
@@ -711,39 +349,6 @@ See also: [`WMMA.Fragment`](@ref), [`WMMA.FragmentLayout`](@ref), [`WMMA.Config`
     Failure to do so will result in undefined behaviour.
 """
 load_a, load_b, load_c
-
-for mat in ["a", "b", "c"]
-    func_name = Symbol("load_$mat")
-
-    @eval @generated function $func_name(addr::LLVMPtr{T, AS},
-                                         stride::Number,
-                                         layout::Type{L},
-                                         config::Type{Config{M, N, K, D_TYPE}}) where {T, AS, L, M, N, K, D_TYPE}
-
-        as_str                 = get_hl_as_info(AS)
-        layout                 = get_hl_layout(L)
-        shape                  = get_hl_shape(M, N, K)
-        num_els, _, _, arr_str = get_hl_frag_info($mat, T, shape)
-        U                      = get_hl_mat_use($mat)
-        L_ret                  = ($mat == "c") ? Unspecified : L
-
-        # Name of the Julia wrapper
-        wrapper = Symbol(join(filter(!isempty, ["llvm", "wmma", "load", $mat, layout, shape, as_str, "stride", arr_str]), "_"))
-
-        _flatten = T == BFloat16 ? flatten_bf16 : flatten
-        return quote
-            x = $_flatten($wrapper(addr, stride))
-            return Fragment{$M, $N, $K, $num_els, $T, $L_ret, $U}(x)
-        end
-    end
-end
-
-
-# ------------------------
-# WMMA multiply-accumulate
-# ------------------------
-
-export mma
 
 """
     WMMA.mma(a, b, c, conf)
@@ -765,53 +370,7 @@ Perform the matrix multiply-accumulate operation ``D = A \\cdot B + C``.
     All threads in a warp **MUST** execute the `mma` operation in lockstep, and have to use exactly the same arguments.
     Failure to do so will result in undefined behaviour.
 """
-mma
-
-@generated function mma(a::Fragment{M, N, K, A_SZ, A_T, A_L, MatrixA},
-                        b::Fragment{M, N, K, B_SZ, B_T, B_L, MatrixB},
-                        c::Fragment{M, N, K, C_SZ, C_T, Unspecified, Accumulator},
-                        config::Type{Config{M, N, K, D_T}},
-                        ::RoundingMode{R}=RoundNearest) where {M, N, K, A_SZ, A_T, A_L, B_SZ, B_T, B_L, C_SZ, C_T, D_T, R}
-
-    a_layout = get_hl_layout(A_L)
-    b_layout = get_hl_layout(B_L)
-    shape = get_hl_shape(M, N, K)
-
-    _, a_frag_sz, a_frag_ty, a_arr_str = get_hl_frag_info("a", A_T, shape)
-    _, b_frag_sz, b_frag_ty, _         = get_hl_frag_info("b", B_T, shape)
-    _, c_frag_sz, c_frag_ty, c_arr_str = get_hl_frag_info("c", C_T, shape)
-    d_num_els, _, _, d_arr_str         = get_hl_frag_info("d", D_T, shape)
-
-    names = ["llvm", "wmma", "mma", a_layout, b_layout, shape]
-    if D_T === Float64
-        # f64 is named by its single element type and the rounding modifier
-        push!(names, d_arr_str, get_hl_rounding(R))
-    else
-        R === :Nearest || error("Invalid rounding mode for WMMA with element type $D_T: $R")
-        # bf16 is named by the A/B element type, f16 by the D/C element types
-        A_T === BFloat16 ? push!(names, a_arr_str) : push!(names, d_arr_str, c_arr_str)
-    end
-    wrapper = Symbol(join(names, "_"))
-
-    a_unfl_expr = A_T === BFloat16 ? :(unflatten_bf16(a.x)) : :(unflatten(NTuple{$a_frag_sz, $a_frag_ty}, a.x))
-    b_unfl_expr = B_T === BFloat16 ? :(unflatten_bf16(b.x)) : :(unflatten(NTuple{$b_frag_sz, $b_frag_ty}, b.x))
-
-    return quote
-        a_unfl = $a_unfl_expr
-        b_unfl = $b_unfl_expr
-        c_unfl = unflatten(NTuple{$c_frag_sz, $c_frag_ty}, c.x)
-
-        x = flatten($wrapper(a_unfl, b_unfl, c_unfl))
-        return Fragment{$M, $N, $K, $d_num_els, $D_T, Unspecified, Accumulator}(x)
-    end
-end
-
-
-# ----------
-# WMMA store
-# ----------
-
-export store_d
+function mma end
 
 """
     WMMA.store_d(addr, d, stride, layout, config)
@@ -832,35 +391,7 @@ See also: [`WMMA.Fragment`](@ref), [`WMMA.FragmentLayout`](@ref), [`WMMA.Config`
     All threads in a warp **MUST** execute the `store` operation in lockstep, and have to use exactly the same arguments.
     Failure to do so will result in undefined behaviour.
 """
-store_d
-
-@generated function store_d(addr::LLVMPtr{T, AS},
-                            d::Fragment{M, N, K, D_SZ, T, Unspecified, Accumulator},
-                            stride::Number,
-                            layout::Type{L},
-                            config::Type{Config{M, N, K, T}}) where {T, AS, M, N, K, D_SZ, L}
-
-    as_str                             = get_hl_as_info(AS)
-    layout                             = get_hl_layout(L)
-    shape                              = get_hl_shape(M, N, K)
-    num_els, frag_sz, frag_ty, arr_str = get_hl_frag_info("d", T, shape)
-
-    # Name of the Julia wrapper
-    wrapper = Symbol(join(filter(!isempty, ["llvm", "wmma", "store", "d", layout, shape, as_str, "stride", arr_str]), "_"))
-
-    return quote
-        d_unfl = unflatten(NTuple{$frag_sz, $frag_ty}, d.x)
-        $wrapper(addr, d_unfl, stride)
-        return nothing
-    end
-end
-
-
-# ------------------
-# WMMA fill fragment
-# ------------------
-
-export fill_c
+function store_d end
 
 """
     WMMA.fill_c(value, config)
@@ -870,24 +401,136 @@ Return a [`WMMA.Fragment`](@ref) filled with the value `value`.
 This operation is useful if you want to implement a matrix multiplication (and thus want to set ``C = O``).
 
 # Arguments
-- `value`: The value used to fill the fragment. Can be a `Float16`, `Float32` or `Float64`.
+- `value`: The value used to fill the fragment. Its type is the element type of the fragment, one of the types ``C`` can have (see [`WMMA.Config`](@ref)).
 - `config`: The WMMA configuration that should be used for this WMMA operation. See [`WMMA.Config`](@ref).
 """
-fill_c
+function fill_c end
 
-@generated function fill_c(value::T,
-                           config::Type{Config{M, N, K, D_TYPE}}) where {T, M, N, K, D_TYPE}
+# Combinations of arguments that no operation supports throw an error on the host, and fail
+# to compile in device code instead of throwing at run time.
+@noinline unsupported(::Val{msg}) where {msg} = throw(ArgumentError(String(msg)))
+@device_override @generated function unsupported(::Val{msg}) where {msg}
+    quote
+        GPUCompiler.@static_assert false $(String(msg))
+        throw(nothing)
+    end
+end
 
-    # We can't use closures in @generated functions, so we'll have to do it this way instead of
-    # ntuple(i -> val, $num_els)
-    shape = get_hl_shape(M, N, K)
-    num_els, _, _ = get_hl_frag_info("c", T, shape)
+for (mat, f) in (:a => :load_a, :b => :load_b, :c => :load_c)
+    msg = "WMMA.$f: no WMMA operation loads matrix $(uppercase(string(mat))) of this element type, layout, address space and shape"
+    @eval $f(addr::LLVMPtr, stride::Number, layout::Type, config::Type{<:Config}) =
+        unsupported($(Val(Symbol(msg))))
+end
+store_d(addr::LLVMPtr, d::Fragment, stride::Number, layout::Type, config::Type{<:Config}) =
+    unsupported(Val(Symbol("WMMA.store_d: no WMMA operation stores a fragment of this type, with this element type, layout, address space and configuration")))
+fill_c(value, config::Type{<:Config}) =
+    unsupported(Val(Symbol("WMMA.fill_c: no WMMA operation has an accumulator of this element type and shape")))
+mma(a::Fragment, b::Fragment, c::Fragment, config::Type{<:Config}, rounding::RoundingMode) =
+    unsupported(Val(Symbol("WMMA.mma: unsupported combination of fragments, configuration and rounding mode. Float64 operations support RoundNearest, RoundToZero, RoundDown and RoundUp, all others only RoundNearest")))
 
-    args = [:value for i=1:num_els]
-    expr = :(tuple($(args...)))
+@inline mma(a::Fragment, b::Fragment, c::Fragment, config::Type{<:Config}) =
+    mma(a, b, c, config, RoundNearest)
 
-    return quote
-        return Fragment{$M, $N, $K, $num_els, $T, Unspecified, Accumulator}($expr)
+################################################################################
+# GENERATED METHODS
+################################################################################
+
+const uses = Dict(:a => MatrixA, :b => MatrixB, :c => Accumulator, :d => Accumulator)
+
+# On LLVM versions with typed pointers, the intrinsic names include the pointee type.
+const pointer_suffix = LLVM.version() < v"17" ? "i8" : ""
+
+# Loads and stores, of every fragment in every layout and address space
+for ((mat, shape, ptx), sm) in fragments, (layout, L) in layouts, (as_name, as) in address_spaces
+    T, R = ptx_types[ptx]
+    M, N, K = shape
+    n = register_count(mat, ptx, shape)
+    len = fragment_length(mat, ptx, shape)
+    as = Int(as)
+    op = mat === :d ? :store : :load
+    intrinsic = "llvm.nvvm.wmma.$(geometry(shape)).$op.$mat.$layout.stride.$ptx.p$as$pointer_suffix"
+    name = Symbol(join(filter(!isempty, string.(["llvm_wmma", op, mat, layout, geometry(shape), as_name, "stride", ptx])), "_"))
+    require = Symbol(:require_sm_, sm)
+
+    if mat === :d
+        @eval begin
+            @device_function function $name(dst_addr, data, stride)
+                $require()
+                ccall($intrinsic, llvmcall, Nothing, (LLVMPtr{$T, $as}, $(fill(R, n)...), Int32),
+                      dst_addr, $((:(data[$i]) for i in 1:n)...), stride)
+            end
+            @doc (@doc llvm_wmma_store) $name
+
+            @inline function store_d(addr::LLVMPtr{$T, $as}, d::Fragment{$M, $N, $K, $len, $T, Unspecified, Accumulator},
+                                     stride::Number, ::Type{$L}, ::Type{Config{$M, $N, $K, $T}})
+                $name(addr, pack($R, d.x), stride)
+                return
+            end
+        end
+    else
+        # the fragment of C doesn't remember the layout it was loaded with
+        FL = mat === :c ? Unspecified : L
+        @eval begin
+            @device_function function $name(src_addr, stride)
+                $require()
+                registers(ccall($intrinsic, llvmcall, $(return_type(R, n)), (LLVMPtr{$T, $as}, Int32),
+                                src_addr, stride))
+            end
+            @doc (@doc llvm_wmma_load) $name
+
+            @inline $(Symbol(:load_, mat))(addr::LLVMPtr{$T, $as}, stride::Number, ::Type{$L},
+                                           ::Type{Config{$M, $N, $K, D}}) where {D} =
+                Fragment{$M, $N, $K, $len, $T, $FL, $(uses[mat])}(unpack($T, $name(addr, stride)))
+        end
+    end
+    @eval export $name
+end
+
+for ((mat, shape, ptx), _) in fragments
+    mat === :c || continue
+    T, _ = ptx_types[ptx]
+    M, N, K = shape
+    len = fragment_length(mat, ptx, shape)
+    @eval @inline fill_c(value::$T, ::Type{Config{$M, $N, $K, D}}) where {D} =
+        Fragment{$M, $N, $K, $len, $T, Unspecified, Accumulator}(ntuple(_ -> value, Val($len)))
+end
+
+# Multiply-accumulate operations, for every combination of layouts and rounding modifiers
+for op in ops, shape in op.shapes, ab in op.ab, c in op.c, d in op.d,
+    (a_layout, LA) in layouts, (b_layout, LB) in layouts,
+    (rnd, mode) in (op.rounding ? rounding_modifiers : [Symbol() => RoundNearest])
+
+    M, N, K = shape
+    TA, RA = ptx_types[ab]
+    TC, RC = ptx_types[c]
+    TD, RD = ptx_types[d]
+    na, nb, nc, nd = (register_count(m, t, shape) for (m, t) in ((:a, ab), (:b, ab), (:c, c), (:d, d)))
+    la, lb, lc, ld = (fragment_length(m, t, shape) for (m, t) in ((:a, ab), (:b, ab), (:c, c), (:d, d)))
+
+    # as in LLVM's MMA_SIGNATURE: f16 operations are named after D and C, others after A
+    types = ab === :f16 ? [d, c] : [ab]
+    modifiers = rnd === Symbol() ? [] : [rnd]
+    intrinsic = join(["llvm.nvvm.wmma", geometry(shape), "mma", a_layout, b_layout, modifiers..., types...], ".")
+    name = Symbol(join(["llvm_wmma_mma", a_layout, b_layout, geometry(shape), types..., modifiers...], "_"))
+    require = Symbol(:require_sm_, op.sm)
+
+    @eval begin
+        @device_function function $name(a, b, c)
+            $require()
+            registers(ccall($intrinsic, llvmcall, $(return_type(RD, nd)),
+                            ($(fill(RA, na)...), $(fill(RA, nb)...), $(fill(RC, nc)...)),
+                            $((:(a[$i]) for i in 1:na)...), $((:(b[$i]) for i in 1:nb)...),
+                            $((:(c[$i]) for i in 1:nc)...)))
+        end
+        @doc (@doc llvm_wmma_mma) $name
+        export $name
+
+        @inline mma(a::Fragment{$M, $N, $K, $la, $TA, $LA, MatrixA},
+                    b::Fragment{$M, $N, $K, $lb, $TA, $LB, MatrixB},
+                    c::Fragment{$M, $N, $K, $lc, $TC, Unspecified, Accumulator},
+                    ::Type{Config{$M, $N, $K, $TD}}, ::$(typeof(mode))) =
+            Fragment{$M, $N, $K, $ld, $TD, Unspecified, Accumulator}(
+                unpack($TD, $name(pack($RA, a.x), pack($RA, b.x), pack($RC, c.x))))
     end
 end
 

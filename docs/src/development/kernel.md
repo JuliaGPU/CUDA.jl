@@ -742,8 +742,8 @@ The LLVM intrinsics are accessible by using the one-to-one Julia wrappers. The r
 of each wrapper is the Julia type that corresponds closest to the return type of the LLVM
 intrinsic. For example, LLVM's `[8 x <2 x half>]` becomes `NTuple{8, NTuple{2,
 VecElement{Float16}}}` in Julia. In essence, these wrappers return the SSA values returned
-by the LLVM intrinsic. Currently, all intrinsics that are available in LLVM 6, PTX 6.0 and
-SM 70 are implemented.
+by the LLVM intrinsic. The supported combinations of shapes and element types, and the
+compute capability they require, are listed in the documentation of [`WMMA.Config`](@ref).
 
 These LLVM intrinsics are then lowered to the correct PTX instructions by the LLVM NVPTX
 backend. For more information about the PTX instructions, please refer to the [PTX
