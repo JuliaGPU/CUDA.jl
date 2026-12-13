@@ -284,7 +284,7 @@ end
 ## high-level @cuda interface
 
 const MACRO_KWARGS = (:dynamic, :launch, :backend)
-const COMPILER_KWARGS = [:kernel, :name, :always_inline, :debug_level, :minthreads, :maxthreads, :blocks_per_sm, :maxregs, :fastmath, :arch, :cap, :ptx, :codegen, :rdc]
+const COMPILER_KWARGS = [:kernel, :name, :always_inline, :debug_level, :minthreads, :maxthreads, :blocks_per_sm, :maxregs, :fastmath, :arch, :cap, :ptx, :codegen, :rdc, :ptxas_flags]
 const LAUNCH_KWARGS = (:cooperative, :dependent, :blocks, :threads, :clustersize, :shmem,
                        :stream)
 
@@ -1000,6 +1000,10 @@ The following keyword arguments are supported:
   allocation instead of sharing the kernel's. This can avoid spills in a register-heavy
   callee, at the cost of saving registers around each call, but the kernel's register
   count can also increase, which can reduce occupancy. Defaults to `false`.
+- `ptxas_flags`: extra command-line flags for `ptxas`, as a `Cmd` (e.g.
+  ``ptxas_flags=`--warn-on-spills` ``) or a vector of strings. Defaults to the
+  `ptxas_flags` preference, or no flags. Meant for experimenting: flags that conflict
+  with the ones CUDA.jl passes itself are not supported.
 
 The output of this function is automatically cached, i.e. you can simply call `cufunction`
 in a hot path without degrading performance. New code will be generated automatically, when
@@ -1007,6 +1011,10 @@ when function changes, or when different types or keyword arguments are provided
 """
 function cufunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
     kw = values(kwargs)
+    # (the cache keeps the keywords as its key, so it can't hold on to a mutable flag vector)
+    if haskey(kw, :ptxas_flags)
+        kw = merge(kw, (; ptxas_flags=ptxas_flags_tuple(kw.ptxas_flags)))
+    end
     linked = GPUCompiler.cached_lookup(KernelLinker(F, tt, kw), LinkedKernel, F, tt,
                                        (context(), kw))
     return HostKernel{F,tt}(f, linked.fun, linked.state, linked.param_spill)

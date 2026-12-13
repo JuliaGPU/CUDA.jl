@@ -20,6 +20,9 @@
 # possible values: "device", "unified", "host"
 #default_memory = "device"
 
+# extra command-line flags for ptxas, split like a shell command line.
+#ptxas_flags = "--warn-on-spills"
+
 [CUDA_Driver_jll]
 # whether to attempt to load a forwards-compatibile userspace driver.
 # only turn this off if you experience issues, e.g., when using a local

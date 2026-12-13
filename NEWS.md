@@ -55,6 +55,8 @@ deprecated (see *Deprecations* below).
 
 *New features*:
 
+- Extra command-line flags for `ptxas` can be passed with `@cuda ptxas_flags=...`, or
+  for every kernel with CUDACore's `ptxas_flags` preference.
 - Kernels can be compiled with NVIDIA's libNVVM instead of LLVM's NVPTX back-end, with
   `@cuda codegen=:nvvm` or CUDACore's `codegen` preference. This is experimental and
   requires CUDA 13.5.

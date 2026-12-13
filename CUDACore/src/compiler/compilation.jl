@@ -2,16 +2,35 @@
 
 abstract type AbstractCUDACompilerParams <: AbstractCompilerParams end
 
+# extra flags for `ptxas`, as a tuple: GPUCompiler compares parameters with `===`, and the
+# kernel cache keeps the flags it was looked up with, which must not change afterwards
+ptxas_flags_tuple(flags::Tuple{Vararg{String}}) = flags
+ptxas_flags_tuple(flags::Cmd) = Tuple(flags.exec)::Tuple{Vararg{String}}
+ptxas_flags_tuple(flags::AbstractVector{<:AbstractString}) =
+    Tuple(String.(flags))::Tuple{Vararg{String}}
+ptxas_flags_tuple(flags) =
+    throw(ArgumentError("`ptxas_flags` must be a `Cmd` or a vector of strings; got $(repr(flags))"))
+
+# the default, parsed like a shell command line (as Julia does with `JULIA_EDITOR`). read at
+# load time, so that changing it also recompiles the kernels that package images hold.
+const default_ptxas_flags = let str = Preferences.@load_preference("ptxas_flags", "")
+    str isa String ||
+        error("invalid ptxas_flags preference $(repr(str)): expected a string of flags")
+    Tuple(Base.shell_split(str))::Tuple{Vararg{String}}
+end
+
 Base.@kwdef struct CUDACompilerParams <: AbstractCUDACompilerParams
     sm::SMVersion
     ptx::VersionNumber
     rdc::Bool = false
+    ptxas_flags::Tuple{Vararg{String}} = default_ptxas_flags
 end
 
 function Base.hash(params::CUDACompilerParams, h::UInt)
     h = hash(params.sm, h)
     h = hash(params.ptx, h)
     h = hash(params.rdc, h)
+    h = hash(params.ptxas_flags, h)
 
     return h
 end
@@ -269,6 +288,7 @@ end
                                          debug_level=Base.JLOptions().debug_level,
                                          arch=nothing, cap=nothing, ptx=nothing,
                                          codegen=default_codegen, rdc=false,
+                                         ptxas_flags=default_ptxas_flags,
                                          kernel_param_budget=nothing, kwargs...)
     codegen in (:nvptx, :nvvm) ||
         throw(ArgumentError("`codegen` must be one of :nvptx, :nvvm; got $(repr(codegen))"))
@@ -341,7 +361,8 @@ end
     target = PTXCompilerTarget(; cap=base_version(llvm_sm), ptx=llvm_ptx,
                                  feature_set=llvm_sm.feature_set, backend=codegen,
                                  system_atomics, debuginfo=true, kwargs...)
-    params = CUDACompilerParams(; sm=ptxas_sm, ptx=ptxas_ptx, rdc)
+    ptxas_flags = ptxas_flags_tuple(ptxas_flags)
+    params = CUDACompilerParams(; sm=ptxas_sm, ptx=ptxas_ptx, rdc, ptxas_flags)
 
     # arguments that don't fit the parameter space are passed through device memory (which
     # keeps a launch with `dependent=true` from overlapping with the preceding kernel).
@@ -531,6 +552,7 @@ function assemble(@nospecialize(job::CompilerJob), asm::String, needs_cudadevrt:
         "--verbose",
         "--gpu-name", arch,
         "--output-file", ptxas_output,
+        job.config.params.ptxas_flags...,
         ptx_input
     ])
     proc, log = run_and_collect(`$(CUDA_Compiler.ptxas()::Cmd) $ptxas_opts`)

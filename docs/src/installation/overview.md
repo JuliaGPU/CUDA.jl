@@ -310,6 +310,33 @@ builds. Call `CUDA.reset_runtime_version!()` to undo it.
 The preference applies to the whole environment.
 
 
+### Passing flags to `ptxas`
+
+To experiment with `ptxas` options, pass extra command-line flags to the `ptxas_flags`
+keyword of `@cuda`, as a `Cmd` or a vector of strings:
+
+```julia
+@cuda ptxas_flags=`--warn-on-spills` kernel(args...)
+```
+
+`CUDA.code_sass` accepts the same keyword, and `@device_code_sass` shows the result of the
+flags passed to the `@cuda` call it wraps. To use flags for every kernel, including those
+compiled by other packages, set the `ptxas_flags` preference on CUDACore, which the
+keyword then defaults to. It is a string, split into flags like a shell command line:
+
+```toml
+# LocalPreferences.toml
+[CUDACore]
+ptxas_flags = "--warn-on-spills --allow-expensive-optimizations true"
+```
+
+CUDA.jl reads the preference when it loads, so changing it takes a restart of Julia, and
+recompiles CUDACore and the packages that depend on it. Flags that conflict with the ones CUDA.jl passes itself, like
+`--gpu-name`, `--output-file`, `--compile-only` or `--maxrregcount` (use the `maxregs`
+keyword instead), are not supported. An invalid flag makes `ptxas` fail, and the error
+message lists the flags it received.
+
+
 ## Precompiling CUDA.jl without CUDA
 
 CUDA.jl can be precompiled and imported on systems without a GPU or CUDA installation. This
