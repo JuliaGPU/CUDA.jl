@@ -24,10 +24,10 @@ version = "0.5.0"
 
 [[deps.CUDA_Compiler_jll]]
 deps = ["Artifacts", "CUDA_Driver_jll", "JLLWrappers", "LazyArtifacts", "Libdl", "TOML"]
-git-tree-sha1 = "7481b62a19175f01e1c159dfed1e2dbb801acb87"
+git-tree-sha1 = "84069acf08067ea8d5d0bcec1ad76b5487075b7d"
 registries = "General"
 uuid = "d1e2174e-dfdc-576e-b43e-73b79eb1aca8"
-version = "0.6.8+0"
+version = "0.6.8+1"
 
 [[deps.CUDA_Driver_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl", "TOML"]
@@ -59,10 +59,10 @@ version = "9.28.0+0"
 
 [[deps.CUTENSOR_jll]]
 deps = ["Artifacts", "CUDA_Runtime_jll", "CompilerSupportLibraries_jll", "JLLWrappers", "LazyArtifacts", "Libdl", "MSVCRuntime_jll", "TOML"]
-git-tree-sha1 = "a43565fde843ebe4a6408f3e690adf8409b10241"
+git-tree-sha1 = "f063c3011238f1a51e8522b8018eb0f84a99b837"
 registries = "General"
 uuid = "35b6c64b-1ee1-5834-92a3-3f624899209a"
-version = "2.8.1+0"
+version = "2.9.0+0"
 
 [[deps.Clang]]
 deps = ["CEnum", "Clang_unified_jll", "Downloads", "Pkg", "TOML"]
