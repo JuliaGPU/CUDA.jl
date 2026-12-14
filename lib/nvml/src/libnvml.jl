@@ -517,14 +517,14 @@ end
     NVML_THERMAL_CONTROLLER_UNKNOWN = -1
 end
 
-struct var"##Ctag#147"
+struct var"##Ctag#186"
     controller::nvmlThermalController_t
     defaultMinTemp::Cint
     defaultMaxTemp::Cint
     currentTemp::Cint
     target::nvmlThermalTarget_t
 end
-function Base.getproperty(x::Ptr{var"##Ctag#147"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#186"}, f::Symbol)
     f === :controller && return Ptr{nvmlThermalController_t}(x + 0)
     f === :defaultMinTemp && return Ptr{Cint}(x + 4)
     f === :defaultMaxTemp && return Ptr{Cint}(x + 8)
@@ -533,14 +533,14 @@ function Base.getproperty(x::Ptr{var"##Ctag#147"}, f::Symbol)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#147", f::Symbol)
-    r = Ref{var"##Ctag#147"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#147"}, r)
+function Base.getproperty(x::var"##Ctag#186", f::Symbol)
+    r = Ref{var"##Ctag#186"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#186"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#147"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#186"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
@@ -550,7 +550,7 @@ end
 
 function Base.getproperty(x::Ptr{nvmlGpuThermalSettings_t}, f::Symbol)
     f === :count && return Ptr{Cuint}(x + 0)
-    f === :sensor && return Ptr{NTuple{3,var"##Ctag#147"}}(x + 4)
+    f === :sensor && return Ptr{NTuple{3,var"##Ctag#186"}}(x + 4)
     return getfield(x, f)
 end
 
@@ -741,28 +741,28 @@ struct nvmlPerfMetricsPfpp1xSample_t
     estimatedMetrics::nvmlPwrModelMetricsPfpp1x_t
 end
 
-struct var"##Ctag#142"
+struct var"##Ctag#181"
     data::NTuple{2208,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#142"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#181"}, f::Symbol)
     f === :dlppc2x && return Ptr{nvmlPerfMetricsDlppc2xSample_t}(x + 0)
     f === :pfpp1x && return Ptr{nvmlPerfMetricsPfpp1xSample_t}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#142", f::Symbol)
-    r = Ref{var"##Ctag#142"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#142"}, r)
+function Base.getproperty(x::var"##Ctag#181", f::Symbol)
+    r = Ref{var"##Ctag#181"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#181"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#142"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#181"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#142", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#181", private::Bool=false)
     return (:dlppc2x, :pfpp1x, if private
                 fieldnames(typeof(x))
             else
@@ -776,7 +776,7 @@ end
 
 function Base.getproperty(x::Ptr{nvmlPerfMetricControllerSample_t}, f::Symbol)
     f === :controllerType && return Ptr{Cuint}(x + 0)
-    f === :data && return Ptr{var"##Ctag#142"}(x + 8)
+    f === :data && return Ptr{var"##Ctag#181"}(x + 8)
     return getfield(x, f)
 end
 
@@ -1219,13 +1219,13 @@ const nvmlPowerSource_t = Cuint
     NVML_GPU_UTILIZATION_DOMAIN_BUS = 3
 end
 
-struct var"##Ctag#145"
+struct var"##Ctag#184"
     bIsPresent::Cuint
     percentage::Cuint
     incThreshold::Cuint
     decThreshold::Cuint
 end
-function Base.getproperty(x::Ptr{var"##Ctag#145"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#184"}, f::Symbol)
     f === :bIsPresent && return Ptr{Cuint}(x + 0)
     f === :percentage && return Ptr{Cuint}(x + 4)
     f === :incThreshold && return Ptr{Cuint}(x + 8)
@@ -1233,14 +1233,14 @@ function Base.getproperty(x::Ptr{var"##Ctag#145"}, f::Symbol)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#145", f::Symbol)
-    r = Ref{var"##Ctag#145"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#145"}, r)
+function Base.getproperty(x::var"##Ctag#184", f::Symbol)
+    r = Ref{var"##Ctag#184"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#184"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#145"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#184"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
@@ -1250,7 +1250,7 @@ end
 
 function Base.getproperty(x::Ptr{nvmlGpuDynamicPstatesInfo_st}, f::Symbol)
     f === :flags && return Ptr{Cuint}(x + 0)
-    f === :utilization && return Ptr{NTuple{8,var"##Ctag#145"}}(x + 4)
+    f === :utilization && return Ptr{NTuple{8,var"##Ctag#184"}}(x + 4)
     return getfield(x, f)
 end
 
@@ -1541,8 +1541,8 @@ struct nvmlVgpuSchedulerParams_t
 end
 
 function Base.getproperty(x::Ptr{nvmlVgpuSchedulerParams_t}, f::Symbol)
-    f === :vgpuSchedDataWithARR && return Ptr{var"##Ctag#143"}(x + 0)
-    f === :vgpuSchedData && return Ptr{var"##Ctag#144"}(x + 0)
+    f === :vgpuSchedDataWithARR && return Ptr{var"##Ctag#182"}(x + 0)
+    f === :vgpuSchedData && return Ptr{var"##Ctag#183"}(x + 0)
     return getfield(x, f)
 end
 
@@ -1649,8 +1649,8 @@ struct nvmlVgpuSchedulerSetParams_t
 end
 
 function Base.getproperty(x::Ptr{nvmlVgpuSchedulerSetParams_t}, f::Symbol)
-    f === :vgpuSchedDataWithARR && return Ptr{var"##Ctag#148"}(x + 0)
-    f === :vgpuSchedData && return Ptr{var"##Ctag#149"}(x + 0)
+    f === :vgpuSchedDataWithARR && return Ptr{var"##Ctag#187"}(x + 0)
+    f === :vgpuSchedData && return Ptr{var"##Ctag#188"}(x + 0)
     return getfield(x, f)
 end
 
@@ -2388,6 +2388,17 @@ struct nvmlGpuFabricInfo_v4_t
     state::nvmlGpuFabricState_t
     healthMask::Cuint
     healthSummary::Cuchar
+end
+
+struct nvmlGpuFabricInfo_v5_t
+    clusterUuid::NTuple{16,Cuchar}
+    status::nvmlReturn_t
+    cliques::NTuple{64,nvmlGpuFabricClique_v1_t}
+    numCliques::Cuint
+    state::nvmlGpuFabricState_t
+    healthMask::Cuint
+    healthSummary::Cuchar
+    fabricCaps::Culonglong
 end
 
 @checked function nvmlInit_v2()
@@ -3518,6 +3529,12 @@ end
     initialize_context()
     @gcsafe_ccall libnvml.nvmlDeviceGetGpuFabricInfo_v4(device::nvmlDevice_t,
                                                         gpuFabricInfo::Ptr{nvmlGpuFabricInfo_v4_t})::nvmlReturn_t
+end
+
+@checked function nvmlDeviceGetGpuFabricInfo_v5(device, gpuFabricInfo)
+    initialize_context()
+    @gcsafe_ccall libnvml.nvmlDeviceGetGpuFabricInfo_v5(device::nvmlDevice_t,
+                                                        gpuFabricInfo::Ptr{nvmlGpuFabricInfo_v5_t})::nvmlReturn_t
 end
 
 @checked function nvmlSystemGetConfComputeCapabilities(capabilities)
@@ -5875,26 +5892,26 @@ mutable struct nvmlGpmSample_st end
 
 const nvmlGpmSample_t = Ptr{nvmlGpmSample_st}
 
-struct var"##Ctag#146"
+struct var"##Ctag#185"
     shortName::Cstring
     longName::Cstring
     unit::Cstring
 end
-function Base.getproperty(x::Ptr{var"##Ctag#146"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#185"}, f::Symbol)
     f === :shortName && return Ptr{Cstring}(x + 0)
     f === :longName && return Ptr{Cstring}(x + 8)
     f === :unit && return Ptr{Cstring}(x + 16)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#146", f::Symbol)
-    r = Ref{var"##Ctag#146"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#146"}, r)
+function Base.getproperty(x::var"##Ctag#185", f::Symbol)
+    r = Ref{var"##Ctag#185"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#185"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#146"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#185"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
@@ -5906,7 +5923,7 @@ function Base.getproperty(x::Ptr{nvmlGpmMetric_t}, f::Symbol)
     f === :metricId && return Ptr{Cuint}(x + 0)
     f === :nvmlReturn && return Ptr{nvmlReturn_t}(x + 4)
     f === :value && return Ptr{Cdouble}(x + 8)
-    f === :metricInfo && return Ptr{var"##Ctag#146"}(x + 16)
+    f === :metricInfo && return Ptr{var"##Ctag#185"}(x + 16)
     return getfield(x, f)
 end
 
@@ -6325,83 +6342,83 @@ end
                                                    pending::Ptr{nvmlDriverModel_t})::nvmlReturn_t
 end
 
-struct var"##Ctag#143"
+struct var"##Ctag#182"
     avgFactor::Cuint
     timeslice::Cuint
 end
-function Base.getproperty(x::Ptr{var"##Ctag#143"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#182"}, f::Symbol)
     f === :avgFactor && return Ptr{Cuint}(x + 0)
     f === :timeslice && return Ptr{Cuint}(x + 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#143", f::Symbol)
-    r = Ref{var"##Ctag#143"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#143"}, r)
+function Base.getproperty(x::var"##Ctag#182", f::Symbol)
+    r = Ref{var"##Ctag#182"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#182"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#143"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#182"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#144"
+struct var"##Ctag#183"
     timeslice::Cuint
 end
-function Base.getproperty(x::Ptr{var"##Ctag#144"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#183"}, f::Symbol)
     f === :timeslice && return Ptr{Cuint}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#144", f::Symbol)
-    r = Ref{var"##Ctag#144"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#144"}, r)
+function Base.getproperty(x::var"##Ctag#183", f::Symbol)
+    r = Ref{var"##Ctag#183"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#183"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#144"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#183"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#148"
+struct var"##Ctag#187"
     avgFactor::Cuint
     frequency::Cuint
 end
-function Base.getproperty(x::Ptr{var"##Ctag#148"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#187"}, f::Symbol)
     f === :avgFactor && return Ptr{Cuint}(x + 0)
     f === :frequency && return Ptr{Cuint}(x + 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#148", f::Symbol)
-    r = Ref{var"##Ctag#148"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#148"}, r)
+function Base.getproperty(x::var"##Ctag#187", f::Symbol)
+    r = Ref{var"##Ctag#187"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#187"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#148"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#187"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#149"
+struct var"##Ctag#188"
     timeslice::Cuint
 end
-function Base.getproperty(x::Ptr{var"##Ctag#149"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#188"}, f::Symbol)
     f === :timeslice && return Ptr{Cuint}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#149", f::Symbol)
-    r = Ref{var"##Ctag#149"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#149"}, r)
+function Base.getproperty(x::var"##Ctag#188", f::Symbol)
+    r = Ref{var"##Ctag#188"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#188"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#149"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#188"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
@@ -7373,7 +7390,9 @@ const NVML_FI_DEV_GPU_TEMP = 308
 
 const NVML_FI_PWR_SMOOTHING_LIMITED_TIME = 309
 
-const NVML_FI_MAX = 310
+const NVML_FI_DEV_NVLINK_GET_ADMIN_STATE = 310
+
+const NVML_FI_MAX = 311
 
 const NVML_MCLK_SWITCH_TYPE_NOT_SUPPORTED = 0x00
 
@@ -7669,6 +7688,8 @@ const NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INVALID_LOCATION = 7
 
 const NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_GPU_STATE_INVALID = 8
 
+const NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_FABRIC_OUT_OF_SYNC = 9
+
 const NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_INCORRECT_CONFIGURATION = 8
 
 const NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_INCORRECT_CONFIGURATION = 0x0f
@@ -7693,6 +7714,18 @@ const NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_GFM_STATE = 14
 
 const NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_GFM_STATE = 0x03
 
+const NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_CAPACITY_NOT_SUPPORTED = 0
+
+const NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_CAPACITY_FULL = 1
+
+const NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_CAPACITY_LIMITED = 2
+
+const NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_CAPACITY_LIMITED_ADMIN_DISABLED_LINKS = 3
+
+const NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_ACCESS_CAPACITY = 18
+
+const NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_ACCESS_CAPACITY = 0x07
+
 const NVML_GPU_FABRIC_HEALTH_SUMMARY_NOT_SUPPORTED = 0
 
 const NVML_GPU_FABRIC_HEALTH_SUMMARY_HEALTHY = 1
@@ -7714,6 +7747,8 @@ const NVML_GPU_FABRIC_CLIQUE_TYPE_MULTICAST_POINTER = 1
 const NVML_GPU_FABRIC_CLIQUE_TYPE_UNICAST_LOGICAL_ENDPOINT = 2
 
 const NVML_GPU_FABRIC_CLIQUE_TYPE_MULTICAST_LOGICAL_ENDPOINT = 3
+
+const NVML_GPU_FABRIC_CAP_UC_LOOPBACK_ENABLED = Culonglong(1) << 2
 
 const NVML_INIT_FLAG_NO_GPUS = 1 << 0
 
@@ -7766,6 +7801,16 @@ const NVML_NVLINK_STATE_ACTIVE = 0x01
 const NVML_NVLINK_STATE_SLEEP = 0x02
 
 const NVML_NVLINK_STATE_ACTIVE_TRAFFIC_DISABLED = 0x03
+
+const NVML_NVLINK_ADMIN_STATE_NOT_SUPPORTED = 0x00
+
+const NVML_NVLINK_ADMIN_STATE_INVALID = 0x01
+
+const NVML_NVLINK_ADMIN_STATE_UP = 0x02
+
+const NVML_NVLINK_ADMIN_STATE_DOWN = 0x03
+
+const NVML_NVLINK_ADMIN_STATE_DIAG = 0x04
 
 const NVML_NVLINK_TOTAL_SUPPORTED_BW_MODES = 23
 
