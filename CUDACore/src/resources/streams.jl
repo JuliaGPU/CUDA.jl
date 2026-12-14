@@ -44,12 +44,23 @@ function disposal_stream(ctx::CuContext)
     start_retired_drainer()
     # forget the streams of destroyed contexts, which were destroyed along with them
     filter!(((other, _),) -> isvalid(other), disposal_streams)
-    context!(ctx) do
-      handle = Ref{CUstream}()
-      cuStreamCreate(handle, STREAM_NON_BLOCKING)
-      handle[]
-    end
+    create_disposal_stream(ctx)
   end
+end
+
+# create the stream without preparing the task's state, which would ask for this same
+# stream before it is cached. the driver's previous context is restored before reporting
+# errors (which can wait for a lock), as callers may be using another context.
+function create_disposal_stream(ctx::CuContext)::CUstream
+  previous = Ref{CUcontext}()
+  cuCtxGetCurrent(previous)
+  cuCtxSetCurrent(ctx)
+  handle = Ref{CUstream}()
+  res = @gcsafe_ccall libcuda.cuStreamCreate(handle::Ptr{CUstream},
+                                            STREAM_NON_BLOCKING::Cuint)::CUresult
+  cuCtxSetCurrent(previous[])
+  res == SUCCESS || throw_api_error(res)
+  return handle[]
 end
 
 # a stream to release memory on that was last used on `stream` (during `generation`), along

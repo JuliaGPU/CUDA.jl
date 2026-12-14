@@ -105,11 +105,12 @@ end
     res = unchecked_cuCtxGetCurrent(ctx)
     res == SUCCESS || throw_api_error(res)
     if ctx[] != state.context.handle
-        activate(state.context)
-
         # releasing memory may need a stream, which shouldn't be created only then (as
-        # creating a stream can block), so make sure it exists before using the context
+        # creating a stream can block), so make sure it exists before using the context.
+        # that can wait for a lock, after which the task may run on another thread, or
+        # another task may have bound another context, so only bind afterwards.
         disposal_stream(state.context)
+        activate(state.context)
     end
 
     return
@@ -182,6 +183,7 @@ function switch_context!(state::TaskLocalState, dev::CuDevice, ctx::CuContext)
     end
 
     disposal_stream(ctx)    # see `prepare_cuda_state`
+    activate(ctx)
 end
 
 @inline function context!(f::F, ctx::CuContext) where {F<:Function}
@@ -289,10 +291,10 @@ function device!(dev::CuDevice, flags=nothing)
     state = task_local_state()
     if state === nothing
         task_local_state!(dev)
+        activate(ctx)
     else
         switch_context!(state, dev, ctx)
     end
-    activate(ctx)
 
     dev
 end

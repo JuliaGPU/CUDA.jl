@@ -157,6 +157,71 @@ function priority_increment!(a, cycles)
     return
 end
 
+# clear the thread's context while a task on that thread waits for the disposal stream
+# lock, and return the context that is current after the task calls `f`
+function context_after_disposal_wait(f::F, dev::CuDevice, ctx::CuContext) where {F}
+    disposal_lock = CUDACore.disposal_streams_lock
+    lock_waiters = disposal_lock.cond_wait
+    waiter = lock(disposal_lock) do
+        task = @async begin
+            CUDACore.task_local_state!(dev, ctx)
+            CUDACore.cuCtxSetCurrent(C_NULL)
+            f()
+            current_context()
+        end
+        queued = timedwait(30) do
+            lock(lock_waiters.lock) do
+                any(waiting -> waiting === task, lock_waiters.waitq)
+            end
+        end
+        @test queued === :ok
+        CUDACore.cuCtxSetCurrent(C_NULL)
+        task
+    end
+    return fetch(waiter)
+end
+
+# a driver wrapper, which prepares the task's context
+query_context_memory() = CUDACore.cuMemGetInfo_v2(Ref{Csize_t}(), Ref{Csize_t}())
+
+@testset "a context lost while waiting to use it" begin
+    ctx = context()
+    CUDACore.disposal_stream(ctx)
+    @test context_after_disposal_wait(query_context_memory, device(), ctx) == ctx
+
+    if attribute(device(), CUDA.DEVICE_ATTRIBUTE_COMPUTE_MODE) != CUDA.COMPUTEMODE_EXCLUSIVE_PROCESS
+        # creating the disposal stream of a context while its binding is lost, and
+        # explicitly switching to a context
+        dev = device()
+        other_ctx = CuContext(dev)
+        pop!(CuContext)
+        try
+            @test context_after_disposal_wait(query_context_memory, dev, other_ctx) == other_ctx
+            @test context_after_disposal_wait(() -> context!(other_ctx), dev, ctx) == other_ctx
+        finally
+            activate(ctx)
+            CUDA.unsafe_destroy!(other_ctx)
+        end
+
+        # the disposal stream of another context belongs to that context, and creating it
+        # leaves the caller's context alone
+        other_ctx = CuContext(dev)
+        pop!(CuContext)
+        try
+            activate(ctx)
+            stream = CUDACore.disposal_stream(other_ctx)
+            @test current_context() == ctx
+            @test context() == ctx
+            owner = Ref{CUDACore.CUcontext}()
+            CUDACore.cuStreamGetCtx(stream, owner)
+            @test owner[] == other_ctx.handle
+        finally
+            activate(ctx)
+            CUDA.unsafe_destroy!(other_ctx)
+        end
+    end
+end
+
 @testset "stream recycling" begin
     idle_limit = CUDACore.STREAM_POOL_IDLE
 
