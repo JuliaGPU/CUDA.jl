@@ -249,9 +249,10 @@ for (bname, fname,elty) in ((:cusolverDnSsytrf_bufferSize, :cusolverDnSsytrf, :F
                 cuSOLVER.version() < v"11.7.2" && throw(ErrorException("This operation is not supported by the current CUDA version."))
                 # NVIDIA bug #5949478: cusolverDn{C,Z}sytrf with NULL ipiv
                 # performs Hermitian (LDL^H) factorization instead of symmetric
-                # (LDL^T) on CUSOLVER 12.0.9 (CUDA 13.1), silently producing
-                # wrong results for complex symmetric matrices.
-                if $elty <: Complex && v"12.0.9" <= cuSOLVER.version() < v"12.1"
+                # (LDL^T), silently producing wrong results for complex
+                # symmetric matrices. Affects cuSOLVER 12.0.9 (CUDA 13.1) up to
+                # 12.2.2 (CUDA 13.3.0); fixed in 12.2.6 (CUDA 13.3.1).
+                if $elty <: Complex && v"12.0.9" <= cuSOLVER.version() < v"12.2.6"
                     throw(ErrorException("Non-pivoting symmetric factorization of complex matrices is broken on cuSOLVER $(cuSOLVER.version()). Use pivoting=true instead."))
                 end
                 chkuplo(uplo)

@@ -91,9 +91,12 @@ end
         @testset "pivoting = $pivoting" for pivoting in (false, true)
             !pivoting && (cuSOLVER.version() < v"11.7.2") && continue
             # NVIDIA bug #5949478: non-pivoting sytrf performs Hermitian
-            # instead of symmetric factorization for complex types on
-            # CUSOLVER 12.0.9 (CUDA 13.1)
-            !pivoting && elty <: Complex && v"12.0.9" <= cuSOLVER.version() && continue
+            # instead of symmetric factorization for complex types, which
+            # cuSOLVER.sytrf! refuses on the affected versions.
+            if !pivoting && elty <: Complex && v"12.0.9" <= cuSOLVER.version() < v"12.2.6"
+                @test_throws ErrorException cuSOLVER.sytrf!(uplo, CuMatrix{elty}(I, n, n); pivoting)
+                continue
+            end
             A = rand(elty, n, n)
             B = rand(elty, n, p)
             C = rand(elty, n)
