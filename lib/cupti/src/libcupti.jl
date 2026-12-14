@@ -225,27 +225,27 @@ struct CUpti_CallbackData
     correlationId::UInt32
 end
 
-struct var"##Ctag#258"
+struct var"##Ctag#305"
     data::NTuple{8,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#258"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#305"}, f::Symbol)
     f === :stream && return Ptr{CUstream}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#258", f::Symbol)
-    r = Ref{var"##Ctag#258"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#258"}, r)
+function Base.getproperty(x::var"##Ctag#305", f::Symbol)
+    r = Ref{var"##Ctag#305"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#305"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#258"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#305"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#258", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#305", private::Bool=false)
     return (:stream, if private
                 fieldnames(typeof(x))
             else
@@ -259,7 +259,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ResourceData}, f::Symbol)
     f === :context && return Ptr{CUcontext}(x + 0)
-    f === :resourceHandle && return Ptr{var"##Ctag#258"}(x + 8)
+    f === :resourceHandle && return Ptr{var"##Ctag#305"}(x + 8)
     f === :resourceDescriptor && return Ptr{Ptr{Cvoid}}(x + 16)
     return getfield(x, f)
 end
@@ -306,28 +306,28 @@ end
     CUPTI_LOGICAL_ENDPOINT_TYPE_FORCE_INT = 2147483647
 end
 
-struct var"##Ctag#231"
+struct var"##Ctag#278"
     data::NTuple{4,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#231"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#278"}, f::Symbol)
     f === :unicastDeviceId && return Ptr{UInt32}(x + 0)
     f === :multicastTeamSize && return Ptr{UInt32}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#231", f::Symbol)
-    r = Ref{var"##Ctag#231"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#231"}, r)
+function Base.getproperty(x::var"##Ctag#278", f::Symbol)
+    r = Ref{var"##Ctag#278"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#278"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#231"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#278"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#231", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#278", private::Bool=false)
     return (:unicastDeviceId, :multicastTeamSize, if private
                 fieldnames(typeof(x))
             else
@@ -343,7 +343,7 @@ function Base.getproperty(x::Ptr{CUpti_LogicalEndpointResourceData}, f::Symbol)
     f === :logicalEndpointId && return Ptr{UInt32}(x + 0)
     f === :type && return Ptr{CUpti_LogicalEndpointType}(x + 4)
     f === :size && return Ptr{UInt64}(x + 8)
-    f === :typeInfo && return Ptr{var"##Ctag#231"}(x + 16)
+    f === :typeInfo && return Ptr{var"##Ctag#278"}(x + 16)
     f === :flags && return Ptr{UInt32}(x + 20)
     return getfield(x, f)
 end
@@ -1116,8 +1116,8 @@ struct CUpti_ActivityObjectKindId
 end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityObjectKindId}, f::Symbol)
-    f === :pt && return Ptr{var"##Ctag#276"}(x + 0)
-    f === :dcs && return Ptr{var"##Ctag#277"}(x + 0)
+    f === :pt && return Ptr{var"##Ctag#323"}(x + 0)
+    f === :dcs && return Ptr{var"##Ctag#324"}(x + 0)
     return getfield(x, f)
 end
 
@@ -1651,11 +1651,11 @@ end
     MEMCPY_FIELD_MAX = 20
 end
 
-struct CUpti_ActivityMemcpyPtoP4
-    data::NTuple{96,UInt8}
+struct CUpti_ActivityMemcpyPtoP5
+    data::NTuple{112,UInt8}
 end
 
-function Base.getproperty(x::Ptr{CUpti_ActivityMemcpyPtoP4}, f::Symbol)
+function Base.getproperty(x::Ptr{CUpti_ActivityMemcpyPtoP5}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
     f === :copyKind && return Ptr{UInt8}(x + 4)
     f === :srcKind && return Ptr{UInt8}(x + 5)
@@ -1677,25 +1677,29 @@ function Base.getproperty(x::Ptr{CUpti_ActivityMemcpyPtoP4}, f::Symbol)
     f === :graphId && return Ptr{UInt32}(x + 80)
     f === :channelID && return Ptr{UInt32}(x + 84)
     f === :channelType && return Ptr{CUpti_ChannelType}(x + 88)
+    f === :pad1 && return Ptr{UInt32}(x + 92)
+    f === :sourceGraphId && return Ptr{UInt32}(x + 96)
+    f === :pad2 && return Ptr{UInt32}(x + 100)
+    f === :sourceGraphNodeId && return Ptr{UInt64}(x + 104)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::CUpti_ActivityMemcpyPtoP4, f::Symbol)
-    r = Ref{CUpti_ActivityMemcpyPtoP4}(x)
-    ptr = Base.unsafe_convert(Ptr{CUpti_ActivityMemcpyPtoP4}, r)
+function Base.getproperty(x::CUpti_ActivityMemcpyPtoP5, f::Symbol)
+    r = Ref{CUpti_ActivityMemcpyPtoP5}(x)
+    ptr = Base.unsafe_convert(Ptr{CUpti_ActivityMemcpyPtoP5}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{CUpti_ActivityMemcpyPtoP4}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{CUpti_ActivityMemcpyPtoP5}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::CUpti_ActivityMemcpyPtoP4, private::Bool=false)
+function Base.propertynames(x::CUpti_ActivityMemcpyPtoP5, private::Bool=false)
     return (:kind, :copyKind, :srcKind, :dstKind, :flags, :bytes, :start, :_end, :deviceId,
             :contextId, :streamId, :srcDeviceId, :srcContextId, :dstDeviceId, :dstContextId,
             :correlationId, :reserved0, :graphNodeId, :graphId, :channelID, :channelType,
-            if private
+            :pad1, :sourceGraphId, :pad2, :sourceGraphNodeId, if private
                 fieldnames(typeof(x))
             else
                 ()
@@ -1723,7 +1727,9 @@ end
     MEMCPY2_FIELD_GRAPH_ID = 17
     MEMCPY2_FIELD_CHANNEL_ID = 18
     MEMCPY2_FIELD_CHANNEL_TYPE = 19
-    MEMCPY2_FIELD_MAX = 20
+    MEMCPY2_FIELD_SOURCE_GRAPH_ID = 20
+    MEMCPY2_FIELD_SOURCE_GRAPH_NODE_ID = 21
+    MEMCPY2_FIELD_MAX = 22
 end
 
 struct CUpti_ActivityMemset5
@@ -1841,28 +1847,28 @@ function Base.propertynames(x::CUpti_ActivityMemory, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#189"
+struct var"##Ctag#236"
     data::NTuple{8,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#189"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#236"}, f::Symbol)
     f === :size && return Ptr{UInt64}(x + 0)
     f === :processId && return Ptr{UInt64}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#189", f::Symbol)
-    r = Ref{var"##Ctag#189"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#189"}, r)
+function Base.getproperty(x::var"##Ctag#236", f::Symbol)
+    r = Ref{var"##Ctag#236"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#236"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#189"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#236"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#189", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#236", private::Bool=false)
     return (:size, :processId, if private
                 fieldnames(typeof(x))
             else
@@ -1870,32 +1876,32 @@ function Base.propertynames(x::var"##Ctag#189", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#188"
+struct var"##Ctag#235"
     data::NTuple{40,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#188"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#235"}, f::Symbol)
     f === :memoryPoolType && return Ptr{CUpti_ActivityMemoryPoolType}(x + 0)
     f === :pad2 && return Ptr{UInt32}(x + 4)
     f === :address && return Ptr{UInt64}(x + 8)
     f === :releaseThreshold && return Ptr{UInt64}(x + 16)
-    f === :pool && return Ptr{var"##Ctag#189"}(x + 24)
+    f === :pool && return Ptr{var"##Ctag#236"}(x + 24)
     f === :utilizedSize && return Ptr{UInt64}(x + 32)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#188", f::Symbol)
-    r = Ref{var"##Ctag#188"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#188"}, r)
+function Base.getproperty(x::var"##Ctag#235", f::Symbol)
+    r = Ref{var"##Ctag#235"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#235"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#188"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#235"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#188", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#235", private::Bool=false)
     return (:memoryPoolType, :pad2, :address, :releaseThreshold, :pool, :utilizedSize,
             if private
                 fieldnames(typeof(x))
@@ -2056,28 +2062,28 @@ end
     CUPTI_FUNC_EXECUTION_MODEL_FORCE_INT = 2147483647
 end
 
-struct var"##Ctag#154"
+struct var"##Ctag#201"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#154"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#201"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#155"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#202"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#154", f::Symbol)
-    r = Ref{var"##Ctag#154"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#154"}, r)
+function Base.getproperty(x::var"##Ctag#201", f::Symbol)
+    r = Ref{var"##Ctag#201"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#201"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#154"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#201"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#154", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#201", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -2091,7 +2097,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel13}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#154"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#201"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -2233,28 +2239,28 @@ end
     KERNEL_FIELD_MAX = 49
 end
 
-struct var"##Ctag#186"
+struct var"##Ctag#233"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#186"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#233"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#187"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#234"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#186", f::Symbol)
-    r = Ref{var"##Ctag#186"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#186"}, r)
+function Base.getproperty(x::var"##Ctag#233", f::Symbol)
+    r = Ref{var"##Ctag#233"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#233"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#186"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#233"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#186", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#233", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -2268,7 +2274,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityCdpKernel}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#186"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#233"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :start && return Ptr{UInt64}(x + 8)
@@ -2781,28 +2787,28 @@ end
     DEVICE_FIELD_MAX = 38
 end
 
-struct var"##Ctag#244"
+struct var"##Ctag#291"
     data::NTuple{4,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#244"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#291"}, f::Symbol)
     f === :cu && return Ptr{CUdevice_attribute}(x + 0)
     f === :cupti && return Ptr{CUpti_DeviceAttribute}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#244", f::Symbol)
-    r = Ref{var"##Ctag#244"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#244"}, r)
+function Base.getproperty(x::var"##Ctag#291", f::Symbol)
+    r = Ref{var"##Ctag#291"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#291"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#244"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#291"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#244", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#291", private::Bool=false)
     return (:cu, :cupti, if private
                 fieldnames(typeof(x))
             else
@@ -2810,11 +2816,11 @@ function Base.propertynames(x::var"##Ctag#244", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#245"
+struct var"##Ctag#292"
     data::NTuple{8,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#245"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#292"}, f::Symbol)
     f === :vDouble && return Ptr{Cdouble}(x + 0)
     f === :vUint32 && return Ptr{UInt32}(x + 0)
     f === :vUint64 && return Ptr{UInt64}(x + 0)
@@ -2823,18 +2829,18 @@ function Base.getproperty(x::Ptr{var"##Ctag#245"}, f::Symbol)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#245", f::Symbol)
-    r = Ref{var"##Ctag#245"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#245"}, r)
+function Base.getproperty(x::var"##Ctag#292", f::Symbol)
+    r = Ref{var"##Ctag#292"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#292"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#245"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#292"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#245", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#292", private::Bool=false)
     return (:vDouble, :vUint32, :vUint64, :vInt32, :vInt64, if private
                 fieldnames(typeof(x))
             else
@@ -2850,8 +2856,8 @@ function Base.getproperty(x::Ptr{CUpti_ActivityDeviceAttribute}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
     f === :flags && return Ptr{CUpti_ActivityFlag}(x + 4)
     f === :deviceId && return Ptr{UInt32}(x + 8)
-    f === :attribute && return Ptr{var"##Ctag#244"}(x + 12)
-    f === :value && return Ptr{var"##Ctag#245"}(x + 16)
+    f === :attribute && return Ptr{var"##Ctag#291"}(x + 12)
+    f === :value && return Ptr{var"##Ctag#292"}(x + 16)
     return getfield(x, f)
 end
 
@@ -3137,11 +3143,11 @@ struct CUpti_ActivityEnvironmentCooling
     fanSpeed::UInt32
 end
 
-struct var"##Ctag#239"
+struct var"##Ctag#286"
     data::NTuple{20,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#239"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#286"}, f::Symbol)
     f === :speed && return Ptr{CUpti_ActivityEnvironmentSpeed}(x + 0)
     f === :temperature && return Ptr{CUpti_ActivityEnvironmentTemperature}(x + 0)
     f === :power && return Ptr{CUpti_ActivityEnvironmentPower}(x + 0)
@@ -3149,18 +3155,18 @@ function Base.getproperty(x::Ptr{var"##Ctag#239"}, f::Symbol)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#239", f::Symbol)
-    r = Ref{var"##Ctag#239"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#239"}, r)
+function Base.getproperty(x::var"##Ctag#286", f::Symbol)
+    r = Ref{var"##Ctag#286"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#286"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#239"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#286"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#239", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#286", private::Bool=false)
     return (:speed, :temperature, :power, :cooling, if private
                 fieldnames(typeof(x))
             else
@@ -3177,7 +3183,7 @@ function Base.getproperty(x::Ptr{CUpti_ActivityEnvironment}, f::Symbol)
     f === :deviceId && return Ptr{UInt32}(x + 4)
     f === :timestamp && return Ptr{UInt64}(x + 8)
     f === :environmentKind && return Ptr{CUpti_ActivityEnvironmentKind}(x + 16)
-    f === :data && return Ptr{var"##Ctag#239"}(x + 20)
+    f === :data && return Ptr{var"##Ctag#286"}(x + 20)
     return getfield(x, f)
 end
 
@@ -4158,28 +4164,28 @@ struct CUpti_ActivityNvLinkNpu
     domainId::UInt32
 end
 
-struct var"##Ctag#280"
+struct var"##Ctag#327"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#280"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#327"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
     f === :npu && return Ptr{CUpti_ActivityNvLinkNpu}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#280", f::Symbol)
-    r = Ref{var"##Ctag#280"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#280"}, r)
+function Base.getproperty(x::var"##Ctag#327", f::Symbol)
+    r = Ref{var"##Ctag#327"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#327"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#280"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#327"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#280", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#327", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -4187,28 +4193,28 @@ function Base.propertynames(x::var"##Ctag#280", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#281"
+struct var"##Ctag#328"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#281"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#328"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
     f === :npu && return Ptr{CUpti_ActivityNvLinkNpu}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#281", f::Symbol)
-    r = Ref{var"##Ctag#281"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#281"}, r)
+function Base.getproperty(x::var"##Ctag#328", f::Symbol)
+    r = Ref{var"##Ctag#328"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#328"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#281"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#328"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#281", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#328", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -4225,8 +4231,8 @@ function Base.getproperty(x::Ptr{CUpti_ActivityNvLink5}, f::Symbol)
     f === :nvlinkVersion && return Ptr{UInt32}(x + 4)
     f === :typeDev0 && return Ptr{CUpti_DevType}(x + 8)
     f === :typeDev1 && return Ptr{CUpti_DevType}(x + 12)
-    f === :idDev0 && return Ptr{var"##Ctag#280"}(x + 16)
-    f === :idDev1 && return Ptr{var"##Ctag#281"}(x + 32)
+    f === :idDev0 && return Ptr{var"##Ctag#327"}(x + 16)
+    f === :idDev1 && return Ptr{var"##Ctag#328"}(x + 32)
     f === :flag && return Ptr{UInt32}(x + 48)
     f === :physicalNvLinkCount && return Ptr{UInt32}(x + 52)
     f === :portDev0 && return Ptr{Ptr{UInt32}}(x + 56)
@@ -4292,28 +4298,28 @@ struct CUpti_ActivityPcieBridgeAttr
     pad0::UInt16
 end
 
-struct var"##Ctag#240"
+struct var"##Ctag#287"
     data::NTuple{4,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#240"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#287"}, f::Symbol)
     f === :devId && return Ptr{CUdevice}(x + 0)
     f === :bridgeId && return Ptr{UInt32}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#240", f::Symbol)
-    r = Ref{var"##Ctag#240"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#240"}, r)
+function Base.getproperty(x::var"##Ctag#287", f::Symbol)
+    r = Ref{var"##Ctag#287"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#287"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#240"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#287"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#240", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#287", private::Bool=false)
     return (:devId, :bridgeId, if private
                 fieldnames(typeof(x))
             else
@@ -4321,28 +4327,28 @@ function Base.propertynames(x::var"##Ctag#240", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#241"
+struct var"##Ctag#288"
     data::NTuple{144,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#241"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#288"}, f::Symbol)
     f === :gpuAttr && return Ptr{CUpti_ActivityPcieGpuAttr}(x + 0)
     f === :bridgeAttr && return Ptr{CUpti_ActivityPcieBridgeAttr}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#241", f::Symbol)
-    r = Ref{var"##Ctag#241"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#241"}, r)
+function Base.getproperty(x::var"##Ctag#288", f::Symbol)
+    r = Ref{var"##Ctag#288"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#288"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#241"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#288"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#241", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#288", private::Bool=false)
     return (:gpuAttr, :bridgeAttr, if private
                 fieldnames(typeof(x))
             else
@@ -4357,13 +4363,13 @@ end
 function Base.getproperty(x::Ptr{CUpti_ActivityPcie}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
     f === :type && return Ptr{CUpti_PcieDeviceType}(x + 4)
-    f === :id && return Ptr{var"##Ctag#240"}(x + 8)
+    f === :id && return Ptr{var"##Ctag#287"}(x + 8)
     f === :domain && return Ptr{UInt32}(x + 12)
     f === :pcieGeneration && return Ptr{UInt16}(x + 16)
     f === :linkRate && return Ptr{UInt16}(x + 18)
     f === :linkWidth && return Ptr{UInt16}(x + 20)
     f === :upstreamBus && return Ptr{UInt16}(x + 22)
-    f === :attr && return Ptr{var"##Ctag#241"}(x + 24)
+    f === :attr && return Ptr{var"##Ctag#288"}(x + 24)
     return getfield(x, f)
 end
 
@@ -4937,7 +4943,8 @@ end
     CUPTI_ACTIVITY_ATTR_TIMESTAMP_CALLBACK = 22
     CUPTI_ACTIVITY_ATTR_ENABLE_CIG_MODE = 23
     CUPTI_ACTIVITY_ATTR_HES_BUFFER_SIZE = 24
-    CUPTI_ACTIVITY_ATTR_COUNT = 25
+    CUPTI_ACTIVITY_ATTR_RESERVED_26 = 26
+    CUPTI_ACTIVITY_ATTR_COUNT = 27
     CUPTI_ACTIVITY_ATTR_DEVICE_BUFFER_FORCE_INT = 2147483647
 end
 
@@ -5810,28 +5817,28 @@ function Base.propertynames(x::CUpti_ActivityKernel, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#242"
+struct var"##Ctag#289"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#242"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#289"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#243"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#290"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#242", f::Symbol)
-    r = Ref{var"##Ctag#242"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#242"}, r)
+function Base.getproperty(x::var"##Ctag#289", f::Symbol)
+    r = Ref{var"##Ctag#289"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#289"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#242"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#289"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#242", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#289", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -5845,7 +5852,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel2}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#242"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#289"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :start && return Ptr{UInt64}(x + 8)
@@ -5894,28 +5901,28 @@ function Base.propertynames(x::CUpti_ActivityKernel2, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#156"
+struct var"##Ctag#203"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#156"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#203"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#157"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#204"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#156", f::Symbol)
-    r = Ref{var"##Ctag#156"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#156"}, r)
+function Base.getproperty(x::var"##Ctag#203", f::Symbol)
+    r = Ref{var"##Ctag#203"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#203"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#156"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#203"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#156", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#203", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -5929,7 +5936,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel3}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#156"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#203"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -5983,28 +5990,28 @@ function Base.propertynames(x::CUpti_ActivityKernel3, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#190"
+struct var"##Ctag#237"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#190"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#237"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#191"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#238"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#190", f::Symbol)
-    r = Ref{var"##Ctag#190"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#190"}, r)
+function Base.getproperty(x::var"##Ctag#237", f::Symbol)
+    r = Ref{var"##Ctag#237"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#237"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#190"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#237"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#190", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#237", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6018,7 +6025,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel4}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#190"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#237"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6081,28 +6088,28 @@ function Base.propertynames(x::CUpti_ActivityKernel4, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#227"
+struct var"##Ctag#274"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#227"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#274"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#228"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#275"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#227", f::Symbol)
-    r = Ref{var"##Ctag#227"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#227"}, r)
+function Base.getproperty(x::var"##Ctag#274", f::Symbol)
+    r = Ref{var"##Ctag#274"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#274"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#227"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#274"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#227", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#274", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6116,7 +6123,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel5}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#227"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#274"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6182,28 +6189,28 @@ function Base.propertynames(x::CUpti_ActivityKernel5, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#160"
+struct var"##Ctag#207"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#160"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#207"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#161"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#208"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#160", f::Symbol)
-    r = Ref{var"##Ctag#160"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#160"}, r)
+function Base.getproperty(x::var"##Ctag#207", f::Symbol)
+    r = Ref{var"##Ctag#207"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#207"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#160"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#207"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#160", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#207", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6217,7 +6224,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel6}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#160"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#207"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6284,28 +6291,28 @@ function Base.propertynames(x::CUpti_ActivityKernel6, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#174"
+struct var"##Ctag#221"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#174"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#221"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#175"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#222"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#174", f::Symbol)
-    r = Ref{var"##Ctag#174"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#174"}, r)
+function Base.getproperty(x::var"##Ctag#221", f::Symbol)
+    r = Ref{var"##Ctag#221"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#221"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#174"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#221"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#174", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#221", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6319,7 +6326,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel7}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#174"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#221"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6389,28 +6396,28 @@ function Base.propertynames(x::CUpti_ActivityKernel7, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#256"
+struct var"##Ctag#303"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#256"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#303"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#257"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#304"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#256", f::Symbol)
-    r = Ref{var"##Ctag#256"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#256"}, r)
+function Base.getproperty(x::var"##Ctag#303", f::Symbol)
+    r = Ref{var"##Ctag#303"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#303"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#256"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#303"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#256", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#303", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6424,7 +6431,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel8}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#256"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#303"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6500,28 +6507,28 @@ function Base.propertynames(x::CUpti_ActivityKernel8, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#237"
+struct var"##Ctag#284"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#237"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#284"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#238"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#285"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#237", f::Symbol)
-    r = Ref{var"##Ctag#237"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#237"}, r)
+function Base.getproperty(x::var"##Ctag#284", f::Symbol)
+    r = Ref{var"##Ctag#284"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#284"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#237"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#284"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#237", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#284", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6535,7 +6542,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel9}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#237"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#284"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6613,28 +6620,28 @@ function Base.propertynames(x::CUpti_ActivityKernel9, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#229"
+struct var"##Ctag#276"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#229"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#276"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#230"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#277"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#229", f::Symbol)
-    r = Ref{var"##Ctag#229"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#229"}, r)
+function Base.getproperty(x::var"##Ctag#276", f::Symbol)
+    r = Ref{var"##Ctag#276"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#276"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#229"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#276"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#229", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#276", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6648,7 +6655,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel10}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#229"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#276"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6729,28 +6736,28 @@ function Base.propertynames(x::CUpti_ActivityKernel10, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#278"
+struct var"##Ctag#325"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#278"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#325"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#279"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#326"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#278", f::Symbol)
-    r = Ref{var"##Ctag#278"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#278"}, r)
+function Base.getproperty(x::var"##Ctag#325", f::Symbol)
+    r = Ref{var"##Ctag#325"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#325"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#278"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#325"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#278", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#325", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6764,7 +6771,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel11}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#278"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#325"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -6847,28 +6854,28 @@ function Base.propertynames(x::CUpti_ActivityKernel11, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#263"
+struct var"##Ctag#310"
     data::NTuple{1,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#263"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#310"}, f::Symbol)
     f === :both && return Ptr{UInt8}(x + 0)
-    f === :config && return Ptr{var"##Ctag#264"}(x + 0)
+    f === :config && return Ptr{var"##Ctag#311"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#263", f::Symbol)
-    r = Ref{var"##Ctag#263"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#263"}, r)
+function Base.getproperty(x::var"##Ctag#310", f::Symbol)
+    r = Ref{var"##Ctag#310"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#310"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#263"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#310"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#263", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#310", private::Bool=false)
     return (:both, :config, if private
                 fieldnames(typeof(x))
             else
@@ -6882,7 +6889,7 @@ end
 
 function Base.getproperty(x::Ptr{CUpti_ActivityKernel12}, f::Symbol)
     f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
-    f === :cacheConfig && return Ptr{var"##Ctag#263"}(x + 4)
+    f === :cacheConfig && return Ptr{var"##Ctag#310"}(x + 4)
     f === :sharedMemoryConfig && return Ptr{UInt8}(x + 5)
     f === :registersPerThread && return Ptr{UInt16}(x + 6)
     f === :partitionedGlobalCacheRequested &&
@@ -7248,6 +7255,57 @@ function Base.propertynames(x::CUpti_ActivityMemcpyPtoP3, private::Bool=false)
             end...)
 end
 
+struct CUpti_ActivityMemcpyPtoP4
+    data::NTuple{96,UInt8}
+end
+
+function Base.getproperty(x::Ptr{CUpti_ActivityMemcpyPtoP4}, f::Symbol)
+    f === :kind && return Ptr{CUpti_ActivityKind}(x + 0)
+    f === :copyKind && return Ptr{UInt8}(x + 4)
+    f === :srcKind && return Ptr{UInt8}(x + 5)
+    f === :dstKind && return Ptr{UInt8}(x + 6)
+    f === :flags && return Ptr{UInt8}(x + 7)
+    f === :bytes && return Ptr{UInt64}(x + 8)
+    f === :start && return Ptr{UInt64}(x + 16)
+    f === :_end && return Ptr{UInt64}(x + 24)
+    f === :deviceId && return Ptr{UInt32}(x + 32)
+    f === :contextId && return Ptr{UInt32}(x + 36)
+    f === :streamId && return Ptr{UInt32}(x + 40)
+    f === :srcDeviceId && return Ptr{UInt32}(x + 44)
+    f === :srcContextId && return Ptr{UInt32}(x + 48)
+    f === :dstDeviceId && return Ptr{UInt32}(x + 52)
+    f === :dstContextId && return Ptr{UInt32}(x + 56)
+    f === :correlationId && return Ptr{UInt32}(x + 60)
+    f === :reserved0 && return Ptr{Ptr{Cvoid}}(x + 64)
+    f === :graphNodeId && return Ptr{UInt64}(x + 72)
+    f === :graphId && return Ptr{UInt32}(x + 80)
+    f === :channelID && return Ptr{UInt32}(x + 84)
+    f === :channelType && return Ptr{CUpti_ChannelType}(x + 88)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::CUpti_ActivityMemcpyPtoP4, f::Symbol)
+    r = Ref{CUpti_ActivityMemcpyPtoP4}(x)
+    ptr = Base.unsafe_convert(Ptr{CUpti_ActivityMemcpyPtoP4}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{CUpti_ActivityMemcpyPtoP4}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+function Base.propertynames(x::CUpti_ActivityMemcpyPtoP4, private::Bool=false)
+    return (:kind, :copyKind, :srcKind, :dstKind, :flags, :bytes, :start, :_end, :deviceId,
+            :contextId, :streamId, :srcDeviceId, :srcContextId, :dstDeviceId, :dstContextId,
+            :correlationId, :reserved0, :graphNodeId, :graphId, :channelID, :channelType,
+            if private
+                fieldnames(typeof(x))
+            else
+                ()
+            end...)
+end
+
 struct CUpti_ActivityMemset
     data::NTuple{64,UInt8}
 end
@@ -7427,28 +7485,28 @@ function Base.propertynames(x::CUpti_ActivityMemset4, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#211"
+struct var"##Ctag#258"
     data::NTuple{8,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#211"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#258"}, f::Symbol)
     f === :size && return Ptr{UInt64}(x + 0)
     f === :processId && return Ptr{UInt64}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#211", f::Symbol)
-    r = Ref{var"##Ctag#211"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#211"}, r)
+function Base.getproperty(x::var"##Ctag#258", f::Symbol)
+    r = Ref{var"##Ctag#258"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#258"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#211"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#258"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#211", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#258", private::Bool=false)
     return (:size, :processId, if private
                 fieldnames(typeof(x))
             else
@@ -7456,31 +7514,31 @@ function Base.propertynames(x::var"##Ctag#211", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#210"
+struct var"##Ctag#257"
     data::NTuple{32,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#210"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#257"}, f::Symbol)
     f === :memoryPoolType && return Ptr{CUpti_ActivityMemoryPoolType}(x + 0)
     f === :pad2 && return Ptr{UInt32}(x + 4)
     f === :address && return Ptr{UInt64}(x + 8)
     f === :releaseThreshold && return Ptr{UInt64}(x + 16)
-    f === :pool && return Ptr{var"##Ctag#211"}(x + 24)
+    f === :pool && return Ptr{var"##Ctag#258"}(x + 24)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#210", f::Symbol)
-    r = Ref{var"##Ctag#210"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#210"}, r)
+function Base.getproperty(x::var"##Ctag#257", f::Symbol)
+    r = Ref{var"##Ctag#257"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#257"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#210"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#257"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#210", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#257", private::Bool=false)
     return (:memoryPoolType, :pad2, :address, :releaseThreshold, :pool,
             if private
                 fieldnames(typeof(x))
@@ -7534,28 +7592,28 @@ function Base.propertynames(x::CUpti_ActivityMemory2, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#195"
+struct var"##Ctag#242"
     data::NTuple{8,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#195"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#242"}, f::Symbol)
     f === :size && return Ptr{UInt64}(x + 0)
     f === :processId && return Ptr{UInt64}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#195", f::Symbol)
-    r = Ref{var"##Ctag#195"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#195"}, r)
+function Base.getproperty(x::var"##Ctag#242", f::Symbol)
+    r = Ref{var"##Ctag#242"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#242"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#195"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#242"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#195", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#242", private::Bool=false)
     return (:size, :processId, if private
                 fieldnames(typeof(x))
             else
@@ -7563,32 +7621,32 @@ function Base.propertynames(x::var"##Ctag#195", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#194"
+struct var"##Ctag#241"
     data::NTuple{40,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#194"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#241"}, f::Symbol)
     f === :memoryPoolType && return Ptr{CUpti_ActivityMemoryPoolType}(x + 0)
     f === :pad2 && return Ptr{UInt32}(x + 4)
     f === :address && return Ptr{UInt64}(x + 8)
     f === :releaseThreshold && return Ptr{UInt64}(x + 16)
-    f === :pool && return Ptr{var"##Ctag#195"}(x + 24)
+    f === :pool && return Ptr{var"##Ctag#242"}(x + 24)
     f === :utilizedSize && return Ptr{UInt64}(x + 32)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#194", f::Symbol)
-    r = Ref{var"##Ctag#194"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#194"}, r)
+function Base.getproperty(x::var"##Ctag#241", f::Symbol)
+    r = Ref{var"##Ctag#241"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#241"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#194"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#241"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#194", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#241", private::Bool=false)
     return (:memoryPoolType, :pad2, :address, :releaseThreshold, :pool, :utilizedSize,
             if private
                 fieldnames(typeof(x))
@@ -8022,28 +8080,28 @@ function Base.propertynames(x::CUpti_ActivityUnifiedMemoryCounter2, private::Boo
             end...)
 end
 
-struct var"##Ctag#142"
+struct var"##Ctag#189"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#142"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#189"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#143"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#190"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#142", f::Symbol)
-    r = Ref{var"##Ctag#142"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#142"}, r)
+function Base.getproperty(x::var"##Ctag#189", f::Symbol)
+    r = Ref{var"##Ctag#189"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#189"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#142"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#189"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#142", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#189", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8051,28 +8109,28 @@ function Base.propertynames(x::var"##Ctag#142", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#144"
+struct var"##Ctag#191"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#144"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#191"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#145"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#192"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#144", f::Symbol)
-    r = Ref{var"##Ctag#144"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#144"}, r)
+function Base.getproperty(x::var"##Ctag#191", f::Symbol)
+    r = Ref{var"##Ctag#191"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#191"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#144"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#191"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#144", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#191", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8089,8 +8147,8 @@ function Base.getproperty(x::Ptr{CUpti_ActivityNvLink}, f::Symbol)
     f === :nvlinkVersion && return Ptr{UInt32}(x + 4)
     f === :typeDev0 && return Ptr{CUpti_DevType}(x + 8)
     f === :typeDev1 && return Ptr{CUpti_DevType}(x + 12)
-    f === :idDev0 && return Ptr{var"##Ctag#142"}(x + 16)
-    f === :idDev1 && return Ptr{var"##Ctag#144"}(x + 32)
+    f === :idDev0 && return Ptr{var"##Ctag#189"}(x + 16)
+    f === :idDev1 && return Ptr{var"##Ctag#191"}(x + 32)
     f === :flag && return Ptr{UInt32}(x + 48)
     f === :physicalNvLinkCount && return Ptr{UInt32}(x + 52)
     f === :portDev0 && return Ptr{NTuple{4,Int8}}(x + 56)
@@ -8120,28 +8178,28 @@ function Base.propertynames(x::CUpti_ActivityNvLink, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#182"
+struct var"##Ctag#229"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#182"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#229"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#183"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#230"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#182", f::Symbol)
-    r = Ref{var"##Ctag#182"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#182"}, r)
+function Base.getproperty(x::var"##Ctag#229", f::Symbol)
+    r = Ref{var"##Ctag#229"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#229"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#182"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#229"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#182", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#229", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8149,28 +8207,28 @@ function Base.propertynames(x::var"##Ctag#182", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#184"
+struct var"##Ctag#231"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#184"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#231"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#185"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#232"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#184", f::Symbol)
-    r = Ref{var"##Ctag#184"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#184"}, r)
+function Base.getproperty(x::var"##Ctag#231", f::Symbol)
+    r = Ref{var"##Ctag#231"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#231"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#184"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#231"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#184", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#231", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8187,8 +8245,8 @@ function Base.getproperty(x::Ptr{CUpti_ActivityNvLink2}, f::Symbol)
     f === :nvlinkVersion && return Ptr{UInt32}(x + 4)
     f === :typeDev0 && return Ptr{CUpti_DevType}(x + 8)
     f === :typeDev1 && return Ptr{CUpti_DevType}(x + 12)
-    f === :idDev0 && return Ptr{var"##Ctag#182"}(x + 16)
-    f === :idDev1 && return Ptr{var"##Ctag#184"}(x + 32)
+    f === :idDev0 && return Ptr{var"##Ctag#229"}(x + 16)
+    f === :idDev1 && return Ptr{var"##Ctag#231"}(x + 32)
     f === :flag && return Ptr{UInt32}(x + 48)
     f === :physicalNvLinkCount && return Ptr{UInt32}(x + 52)
     f === :portDev0 && return Ptr{NTuple{16,Int8}}(x + 56)
@@ -8218,28 +8276,28 @@ function Base.propertynames(x::CUpti_ActivityNvLink2, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#176"
+struct var"##Ctag#223"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#176"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#223"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#177"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#224"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#176", f::Symbol)
-    r = Ref{var"##Ctag#176"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#176"}, r)
+function Base.getproperty(x::var"##Ctag#223", f::Symbol)
+    r = Ref{var"##Ctag#223"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#223"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#176"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#223"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#176", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#223", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8247,28 +8305,28 @@ function Base.propertynames(x::var"##Ctag#176", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#178"
+struct var"##Ctag#225"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#178"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#225"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#179"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#226"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#178", f::Symbol)
-    r = Ref{var"##Ctag#178"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#178"}, r)
+function Base.getproperty(x::var"##Ctag#225", f::Symbol)
+    r = Ref{var"##Ctag#225"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#225"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#178"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#225"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#178", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#225", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8285,8 +8343,8 @@ function Base.getproperty(x::Ptr{CUpti_ActivityNvLink3}, f::Symbol)
     f === :nvlinkVersion && return Ptr{UInt32}(x + 4)
     f === :typeDev0 && return Ptr{CUpti_DevType}(x + 8)
     f === :typeDev1 && return Ptr{CUpti_DevType}(x + 12)
-    f === :idDev0 && return Ptr{var"##Ctag#176"}(x + 16)
-    f === :idDev1 && return Ptr{var"##Ctag#178"}(x + 32)
+    f === :idDev0 && return Ptr{var"##Ctag#223"}(x + 16)
+    f === :idDev1 && return Ptr{var"##Ctag#225"}(x + 32)
     f === :flag && return Ptr{UInt32}(x + 48)
     f === :physicalNvLinkCount && return Ptr{UInt32}(x + 52)
     f === :portDev0 && return Ptr{NTuple{16,Int8}}(x + 56)
@@ -8318,28 +8376,28 @@ function Base.propertynames(x::CUpti_ActivityNvLink3, private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#232"
+struct var"##Ctag#279"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#232"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#279"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#233"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#280"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#232", f::Symbol)
-    r = Ref{var"##Ctag#232"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#232"}, r)
+function Base.getproperty(x::var"##Ctag#279", f::Symbol)
+    r = Ref{var"##Ctag#279"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#279"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#232"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#279"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#232", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#279", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8347,28 +8405,28 @@ function Base.propertynames(x::var"##Ctag#232", private::Bool=false)
             end...)
 end
 
-struct var"##Ctag#234"
+struct var"##Ctag#281"
     data::NTuple{16,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#234"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#281"}, f::Symbol)
     f === :uuidDev && return Ptr{CUuuid}(x + 0)
-    f === :npu && return Ptr{var"##Ctag#235"}(x + 0)
+    f === :npu && return Ptr{var"##Ctag#282"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#234", f::Symbol)
-    r = Ref{var"##Ctag#234"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#234"}, r)
+function Base.getproperty(x::var"##Ctag#281", f::Symbol)
+    r = Ref{var"##Ctag#281"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#281"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#234"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#281"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#234", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#281", private::Bool=false)
     return (:uuidDev, :npu, if private
                 fieldnames(typeof(x))
             else
@@ -8385,8 +8443,8 @@ function Base.getproperty(x::Ptr{CUpti_ActivityNvLink4}, f::Symbol)
     f === :nvlinkVersion && return Ptr{UInt32}(x + 4)
     f === :typeDev0 && return Ptr{CUpti_DevType}(x + 8)
     f === :typeDev1 && return Ptr{CUpti_DevType}(x + 12)
-    f === :idDev0 && return Ptr{var"##Ctag#232"}(x + 16)
-    f === :idDev1 && return Ptr{var"##Ctag#234"}(x + 32)
+    f === :idDev0 && return Ptr{var"##Ctag#279"}(x + 16)
+    f === :idDev1 && return Ptr{var"##Ctag#281"}(x + 32)
     f === :flag && return Ptr{UInt32}(x + 48)
     f === :physicalNvLinkCount && return Ptr{UInt32}(x + 52)
     f === :portDev0 && return Ptr{NTuple{32,Int8}}(x + 56)
@@ -11199,36 +11257,36 @@ end
     CUPTI_PC_SAMPLING_CONFIGURATION_ATTR_TYPE_FORCE_INT = 2147483647
 end
 
-struct var"##Ctag#163"
+struct var"##Ctag#210"
     data::NTuple{24,UInt8}
 end
 
-function Base.getproperty(x::Ptr{var"##Ctag#163"}, f::Symbol)
-    f === :invalidData && return Ptr{var"##Ctag#164"}(x + 0)
-    f === :samplingPeriodData && return Ptr{var"##Ctag#165"}(x + 0)
-    f === :stallReasonData && return Ptr{var"##Ctag#166"}(x + 0)
-    f === :scratchBufferSizeData && return Ptr{var"##Ctag#167"}(x + 0)
-    f === :hardwareBufferSizeData && return Ptr{var"##Ctag#168"}(x + 0)
-    f === :collectionModeData && return Ptr{var"##Ctag#169"}(x + 0)
-    f === :enableStartStopControlData && return Ptr{var"##Ctag#170"}(x + 0)
-    f === :outputDataFormatData && return Ptr{var"##Ctag#171"}(x + 0)
-    f === :samplingDataBufferData && return Ptr{var"##Ctag#172"}(x + 0)
-    f === :workerThreadPeriodicSleepSpanData && return Ptr{var"##Ctag#173"}(x + 0)
+function Base.getproperty(x::Ptr{var"##Ctag#210"}, f::Symbol)
+    f === :invalidData && return Ptr{var"##Ctag#211"}(x + 0)
+    f === :samplingPeriodData && return Ptr{var"##Ctag#212"}(x + 0)
+    f === :stallReasonData && return Ptr{var"##Ctag#213"}(x + 0)
+    f === :scratchBufferSizeData && return Ptr{var"##Ctag#214"}(x + 0)
+    f === :hardwareBufferSizeData && return Ptr{var"##Ctag#215"}(x + 0)
+    f === :collectionModeData && return Ptr{var"##Ctag#216"}(x + 0)
+    f === :enableStartStopControlData && return Ptr{var"##Ctag#217"}(x + 0)
+    f === :outputDataFormatData && return Ptr{var"##Ctag#218"}(x + 0)
+    f === :samplingDataBufferData && return Ptr{var"##Ctag#219"}(x + 0)
+    f === :workerThreadPeriodicSleepSpanData && return Ptr{var"##Ctag#220"}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#163", f::Symbol)
-    r = Ref{var"##Ctag#163"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#163"}, r)
+function Base.getproperty(x::var"##Ctag#210", f::Symbol)
+    r = Ref{var"##Ctag#210"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#210"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#163"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#210"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-function Base.propertynames(x::var"##Ctag#163", private::Bool=false)
+function Base.propertynames(x::var"##Ctag#210", private::Bool=false)
     return (:invalidData, :samplingPeriodData, :stallReasonData, :scratchBufferSizeData,
             :hardwareBufferSizeData, :collectionModeData, :enableStartStopControlData,
             :outputDataFormatData, :samplingDataBufferData,
@@ -11246,7 +11304,7 @@ end
 function Base.getproperty(x::Ptr{CUpti_PCSamplingConfigurationInfo}, f::Symbol)
     f === :attributeType && return Ptr{CUpti_PCSamplingConfigurationAttributeType}(x + 0)
     f === :attributeStatus && return Ptr{CUptiResult}(x + 4)
-    f === :attributeData && return Ptr{var"##Ctag#163"}(x + 8)
+    f === :attributeData && return Ptr{var"##Ctag#210"}(x + 8)
     return getfield(x, f)
 end
 
@@ -11518,478 +11576,373 @@ const CUpti_ComputeCrcCallbackFunc = Ptr{Cvoid}
     @gcsafe_ccall libcupti.cuptiRegisterComputeCrcCallback(funcComputeCubinCrc::CUpti_ComputeCrcCallbackFunc)::CUptiResult
 end
 
-struct var"##Ctag#143"
+struct var"##Ctag#190"
     index::UInt32
     domainId::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#143"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#190"}, f::Symbol)
     f === :index && return Ptr{UInt32}(x + 0)
     f === :domainId && return Ptr{UInt32}(x + 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#143", f::Symbol)
-    r = Ref{var"##Ctag#143"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#143"}, r)
+function Base.getproperty(x::var"##Ctag#190", f::Symbol)
+    r = Ref{var"##Ctag#190"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#190"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#143"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#190"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#145"
+struct var"##Ctag#192"
     index::UInt32
     domainId::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#145"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#192"}, f::Symbol)
     f === :index && return Ptr{UInt32}(x + 0)
     f === :domainId && return Ptr{UInt32}(x + 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#145", f::Symbol)
-    r = Ref{var"##Ctag#145"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#145"}, r)
+function Base.getproperty(x::var"##Ctag#192", f::Symbol)
+    r = Ref{var"##Ctag#192"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#192"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#145"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#192"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#155"
+struct var"##Ctag#202"
     requested::UInt8
     executed::UInt8
 end
-function Base.getproperty(x::Ptr{var"##Ctag#155"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#202"}, f::Symbol)
     f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
     f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#155", f::Symbol)
-    r = Ref{var"##Ctag#155"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#155"}, r)
+function Base.getproperty(x::var"##Ctag#202", f::Symbol)
+    r = Ref{var"##Ctag#202"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#202"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#155"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#202"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#157"
+struct var"##Ctag#204"
     requested::UInt8
     executed::UInt8
 end
-function Base.getproperty(x::Ptr{var"##Ctag#157"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#204"}, f::Symbol)
     f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
     f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#157", f::Symbol)
-    r = Ref{var"##Ctag#157"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#157"}, r)
+function Base.getproperty(x::var"##Ctag#204", f::Symbol)
+    r = Ref{var"##Ctag#204"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#204"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#157"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#204"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#161"
+struct var"##Ctag#208"
     requested::UInt8
     executed::UInt8
 end
-function Base.getproperty(x::Ptr{var"##Ctag#161"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#208"}, f::Symbol)
     f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
     f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#161", f::Symbol)
-    r = Ref{var"##Ctag#161"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#161"}, r)
+function Base.getproperty(x::var"##Ctag#208", f::Symbol)
+    r = Ref{var"##Ctag#208"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#208"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#161"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#208"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#164"
+struct var"##Ctag#211"
     data::NTuple{3,UInt64}
 end
-function Base.getproperty(x::Ptr{var"##Ctag#164"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#211"}, f::Symbol)
     f === :data && return Ptr{NTuple{3,UInt64}}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#164", f::Symbol)
-    r = Ref{var"##Ctag#164"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#164"}, r)
+function Base.getproperty(x::var"##Ctag#211", f::Symbol)
+    r = Ref{var"##Ctag#211"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#211"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#164"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#211"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#165"
+struct var"##Ctag#212"
     samplingPeriod::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#165"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#212"}, f::Symbol)
     f === :samplingPeriod && return Ptr{UInt32}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#165", f::Symbol)
-    r = Ref{var"##Ctag#165"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#165"}, r)
+function Base.getproperty(x::var"##Ctag#212", f::Symbol)
+    r = Ref{var"##Ctag#212"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#212"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#165"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#212"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#166"
+struct var"##Ctag#213"
     stallReasonCount::Csize_t
     pStallReasonIndex::Ptr{UInt32}
 end
-function Base.getproperty(x::Ptr{var"##Ctag#166"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#213"}, f::Symbol)
     f === :stallReasonCount && return Ptr{Csize_t}(x + 0)
     f === :pStallReasonIndex && return Ptr{Ptr{UInt32}}(x + 8)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#166", f::Symbol)
-    r = Ref{var"##Ctag#166"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#166"}, r)
+function Base.getproperty(x::var"##Ctag#213", f::Symbol)
+    r = Ref{var"##Ctag#213"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#213"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#166"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#213"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#167"
+struct var"##Ctag#214"
     scratchBufferSize::Csize_t
 end
-function Base.getproperty(x::Ptr{var"##Ctag#167"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#214"}, f::Symbol)
     f === :scratchBufferSize && return Ptr{Csize_t}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#167", f::Symbol)
-    r = Ref{var"##Ctag#167"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#167"}, r)
+function Base.getproperty(x::var"##Ctag#214", f::Symbol)
+    r = Ref{var"##Ctag#214"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#214"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#167"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#214"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#168"
+struct var"##Ctag#215"
     hardwareBufferSize::Csize_t
 end
-function Base.getproperty(x::Ptr{var"##Ctag#168"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#215"}, f::Symbol)
     f === :hardwareBufferSize && return Ptr{Csize_t}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#168", f::Symbol)
-    r = Ref{var"##Ctag#168"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#168"}, r)
+function Base.getproperty(x::var"##Ctag#215", f::Symbol)
+    r = Ref{var"##Ctag#215"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#215"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#168"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#215"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#169"
+struct var"##Ctag#216"
     collectionMode::CUpti_PCSamplingCollectionMode
 end
-function Base.getproperty(x::Ptr{var"##Ctag#169"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#216"}, f::Symbol)
     f === :collectionMode && return Ptr{CUpti_PCSamplingCollectionMode}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#169", f::Symbol)
-    r = Ref{var"##Ctag#169"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#169"}, r)
+function Base.getproperty(x::var"##Ctag#216", f::Symbol)
+    r = Ref{var"##Ctag#216"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#216"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#169"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#216"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#170"
+struct var"##Ctag#217"
     enableStartStopControl::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#170"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#217"}, f::Symbol)
     f === :enableStartStopControl && return Ptr{UInt32}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#170", f::Symbol)
-    r = Ref{var"##Ctag#170"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#170"}, r)
+function Base.getproperty(x::var"##Ctag#217", f::Symbol)
+    r = Ref{var"##Ctag#217"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#217"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#170"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#217"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#171"
+struct var"##Ctag#218"
     outputDataFormat::CUpti_PCSamplingOutputDataFormat
 end
-function Base.getproperty(x::Ptr{var"##Ctag#171"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#218"}, f::Symbol)
     f === :outputDataFormat && return Ptr{CUpti_PCSamplingOutputDataFormat}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#171", f::Symbol)
-    r = Ref{var"##Ctag#171"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#171"}, r)
+function Base.getproperty(x::var"##Ctag#218", f::Symbol)
+    r = Ref{var"##Ctag#218"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#218"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#171"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#218"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#172"
+struct var"##Ctag#219"
     samplingDataBuffer::Ptr{Cvoid}
 end
-function Base.getproperty(x::Ptr{var"##Ctag#172"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#219"}, f::Symbol)
     f === :samplingDataBuffer && return Ptr{Ptr{Cvoid}}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#172", f::Symbol)
-    r = Ref{var"##Ctag#172"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#172"}, r)
+function Base.getproperty(x::var"##Ctag#219", f::Symbol)
+    r = Ref{var"##Ctag#219"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#219"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#172"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#219"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#173"
+struct var"##Ctag#220"
     workerThreadPeriodicSleepSpan::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#173"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#220"}, f::Symbol)
     f === :workerThreadPeriodicSleepSpan && return Ptr{UInt32}(x + 0)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#173", f::Symbol)
-    r = Ref{var"##Ctag#173"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#173"}, r)
+function Base.getproperty(x::var"##Ctag#220", f::Symbol)
+    r = Ref{var"##Ctag#220"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#220"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#173"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#220"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#175"
+struct var"##Ctag#222"
     requested::UInt8
     executed::UInt8
 end
-function Base.getproperty(x::Ptr{var"##Ctag#175"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#222"}, f::Symbol)
     f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
     f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#175", f::Symbol)
-    r = Ref{var"##Ctag#175"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#175"}, r)
+function Base.getproperty(x::var"##Ctag#222", f::Symbol)
+    r = Ref{var"##Ctag#222"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#222"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#175"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#222"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#177"
+struct var"##Ctag#224"
     index::UInt32
     domainId::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#177"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#224"}, f::Symbol)
     f === :index && return Ptr{UInt32}(x + 0)
     f === :domainId && return Ptr{UInt32}(x + 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#177", f::Symbol)
-    r = Ref{var"##Ctag#177"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#177"}, r)
+function Base.getproperty(x::var"##Ctag#224", f::Symbol)
+    r = Ref{var"##Ctag#224"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#224"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#177"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#224"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#179"
+struct var"##Ctag#226"
     index::UInt32
     domainId::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#179"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#226"}, f::Symbol)
     f === :index && return Ptr{UInt32}(x + 0)
     f === :domainId && return Ptr{UInt32}(x + 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#179", f::Symbol)
-    r = Ref{var"##Ctag#179"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#179"}, r)
+function Base.getproperty(x::var"##Ctag#226", f::Symbol)
+    r = Ref{var"##Ctag#226"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#226"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#179"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#183"
-    index::UInt32
-    domainId::UInt32
-end
-function Base.getproperty(x::Ptr{var"##Ctag#183"}, f::Symbol)
-    f === :index && return Ptr{UInt32}(x + 0)
-    f === :domainId && return Ptr{UInt32}(x + 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#183", f::Symbol)
-    r = Ref{var"##Ctag#183"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#183"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#183"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#185"
-    index::UInt32
-    domainId::UInt32
-end
-function Base.getproperty(x::Ptr{var"##Ctag#185"}, f::Symbol)
-    f === :index && return Ptr{UInt32}(x + 0)
-    f === :domainId && return Ptr{UInt32}(x + 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#185", f::Symbol)
-    r = Ref{var"##Ctag#185"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#185"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#185"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#187"
-    requested::UInt8
-    executed::UInt8
-end
-function Base.getproperty(x::Ptr{var"##Ctag#187"}, f::Symbol)
-    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
-    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#187", f::Symbol)
-    r = Ref{var"##Ctag#187"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#187"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#187"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#191"
-    requested::UInt8
-    executed::UInt8
-end
-function Base.getproperty(x::Ptr{var"##Ctag#191"}, f::Symbol)
-    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
-    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#191", f::Symbol)
-    r = Ref{var"##Ctag#191"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#191"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#191"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#228"
-    requested::UInt8
-    executed::UInt8
-end
-function Base.getproperty(x::Ptr{var"##Ctag#228"}, f::Symbol)
-    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
-    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#228", f::Symbol)
-    r = Ref{var"##Ctag#228"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#228"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#228"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#226"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
 struct var"##Ctag#230"
-    requested::UInt8
-    executed::UInt8
+    index::UInt32
+    domainId::UInt32
 end
 function Base.getproperty(x::Ptr{var"##Ctag#230"}, f::Symbol)
-    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
-    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
+    f === :index && return Ptr{UInt32}(x + 0)
+    f === :domainId && return Ptr{UInt32}(x + 4)
     return getfield(x, f)
 end
 
@@ -12004,45 +11957,45 @@ function Base.setproperty!(x::Ptr{var"##Ctag#230"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#233"
+struct var"##Ctag#232"
     index::UInt32
     domainId::UInt32
 end
-function Base.getproperty(x::Ptr{var"##Ctag#233"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#232"}, f::Symbol)
     f === :index && return Ptr{UInt32}(x + 0)
     f === :domainId && return Ptr{UInt32}(x + 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#233", f::Symbol)
-    r = Ref{var"##Ctag#233"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#233"}, r)
+function Base.getproperty(x::var"##Ctag#232", f::Symbol)
+    r = Ref{var"##Ctag#232"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#232"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#233"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#232"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#235"
-    index::UInt32
-    domainId::UInt32
+struct var"##Ctag#234"
+    requested::UInt8
+    executed::UInt8
 end
-function Base.getproperty(x::Ptr{var"##Ctag#235"}, f::Symbol)
-    f === :index && return Ptr{UInt32}(x + 0)
-    f === :domainId && return Ptr{UInt32}(x + 4)
+function Base.getproperty(x::Ptr{var"##Ctag#234"}, f::Symbol)
+    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
+    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#235", f::Symbol)
-    r = Ref{var"##Ctag#235"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#235"}, r)
+function Base.getproperty(x::var"##Ctag#234", f::Symbol)
+    r = Ref{var"##Ctag#234"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#234"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#235"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#234"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
@@ -12067,99 +12020,34 @@ function Base.setproperty!(x::Ptr{var"##Ctag#238"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#243"
+struct var"##Ctag#275"
     requested::UInt8
     executed::UInt8
 end
-function Base.getproperty(x::Ptr{var"##Ctag#243"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#275"}, f::Symbol)
     f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
     f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#243", f::Symbol)
-    r = Ref{var"##Ctag#243"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#243"}, r)
+function Base.getproperty(x::var"##Ctag#275", f::Symbol)
+    r = Ref{var"##Ctag#275"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#275"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#243"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#257"
-    requested::UInt8
-    executed::UInt8
-end
-function Base.getproperty(x::Ptr{var"##Ctag#257"}, f::Symbol)
-    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
-    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#257", f::Symbol)
-    r = Ref{var"##Ctag#257"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#257"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#257"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#264"
-    requested::UInt8
-    executed::UInt8
-end
-function Base.getproperty(x::Ptr{var"##Ctag#264"}, f::Symbol)
-    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
-    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#264", f::Symbol)
-    r = Ref{var"##Ctag#264"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#264"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#264"}, f::Symbol, v)
-    return unsafe_store!(getproperty(x, f), v)
-end
-
-struct var"##Ctag#276"
-    processId::UInt32
-    threadId::UInt32
-end
-function Base.getproperty(x::Ptr{var"##Ctag#276"}, f::Symbol)
-    f === :processId && return Ptr{UInt32}(x + 0)
-    f === :threadId && return Ptr{UInt32}(x + 4)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::var"##Ctag#276", f::Symbol)
-    r = Ref{var"##Ctag#276"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#276"}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{var"##Ctag#276"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#275"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
 struct var"##Ctag#277"
-    deviceId::UInt32
-    contextId::UInt32
-    streamId::UInt32
+    requested::UInt8
+    executed::UInt8
 end
 function Base.getproperty(x::Ptr{var"##Ctag#277"}, f::Symbol)
-    f === :deviceId && return Ptr{UInt32}(x + 0)
-    f === :contextId && return Ptr{UInt32}(x + 4)
-    f === :streamId && return Ptr{UInt32}(x + 8)
+    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
+    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
@@ -12174,24 +12062,194 @@ function Base.setproperty!(x::Ptr{var"##Ctag#277"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 
-struct var"##Ctag#279"
+struct var"##Ctag#280"
+    index::UInt32
+    domainId::UInt32
+end
+function Base.getproperty(x::Ptr{var"##Ctag#280"}, f::Symbol)
+    f === :index && return Ptr{UInt32}(x + 0)
+    f === :domainId && return Ptr{UInt32}(x + 4)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#280", f::Symbol)
+    r = Ref{var"##Ctag#280"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#280"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#280"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#282"
+    index::UInt32
+    domainId::UInt32
+end
+function Base.getproperty(x::Ptr{var"##Ctag#282"}, f::Symbol)
+    f === :index && return Ptr{UInt32}(x + 0)
+    f === :domainId && return Ptr{UInt32}(x + 4)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#282", f::Symbol)
+    r = Ref{var"##Ctag#282"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#282"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#282"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#285"
     requested::UInt8
     executed::UInt8
 end
-function Base.getproperty(x::Ptr{var"##Ctag#279"}, f::Symbol)
+function Base.getproperty(x::Ptr{var"##Ctag#285"}, f::Symbol)
     f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
     f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
     return getfield(x, f)
 end
 
-function Base.getproperty(x::var"##Ctag#279", f::Symbol)
-    r = Ref{var"##Ctag#279"}(x)
-    ptr = Base.unsafe_convert(Ptr{var"##Ctag#279"}, r)
+function Base.getproperty(x::var"##Ctag#285", f::Symbol)
+    r = Ref{var"##Ctag#285"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#285"}, r)
     fptr = getproperty(ptr, f)
     GC.@preserve r unsafe_load(fptr)
 end
 
-function Base.setproperty!(x::Ptr{var"##Ctag#279"}, f::Symbol, v)
+function Base.setproperty!(x::Ptr{var"##Ctag#285"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#290"
+    requested::UInt8
+    executed::UInt8
+end
+function Base.getproperty(x::Ptr{var"##Ctag#290"}, f::Symbol)
+    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
+    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#290", f::Symbol)
+    r = Ref{var"##Ctag#290"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#290"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#290"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#304"
+    requested::UInt8
+    executed::UInt8
+end
+function Base.getproperty(x::Ptr{var"##Ctag#304"}, f::Symbol)
+    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
+    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#304", f::Symbol)
+    r = Ref{var"##Ctag#304"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#304"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#304"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#311"
+    requested::UInt8
+    executed::UInt8
+end
+function Base.getproperty(x::Ptr{var"##Ctag#311"}, f::Symbol)
+    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
+    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#311", f::Symbol)
+    r = Ref{var"##Ctag#311"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#311"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#311"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#323"
+    processId::UInt32
+    threadId::UInt32
+end
+function Base.getproperty(x::Ptr{var"##Ctag#323"}, f::Symbol)
+    f === :processId && return Ptr{UInt32}(x + 0)
+    f === :threadId && return Ptr{UInt32}(x + 4)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#323", f::Symbol)
+    r = Ref{var"##Ctag#323"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#323"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#323"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#324"
+    deviceId::UInt32
+    contextId::UInt32
+    streamId::UInt32
+end
+function Base.getproperty(x::Ptr{var"##Ctag#324"}, f::Symbol)
+    f === :deviceId && return Ptr{UInt32}(x + 0)
+    f === :contextId && return Ptr{UInt32}(x + 4)
+    f === :streamId && return Ptr{UInt32}(x + 8)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#324", f::Symbol)
+    r = Ref{var"##Ctag#324"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#324"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#324"}, f::Symbol, v)
+    return unsafe_store!(getproperty(x, f), v)
+end
+
+struct var"##Ctag#326"
+    requested::UInt8
+    executed::UInt8
+end
+function Base.getproperty(x::Ptr{var"##Ctag#326"}, f::Symbol)
+    f === :requested && return (Ptr{UInt8}(x + 0), 0, 4)
+    f === :executed && return (Ptr{UInt8}(x + 0), 4, 4)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::var"##Ctag#326", f::Symbol)
+    r = Ref{var"##Ctag#326"}(x)
+    ptr = Base.unsafe_convert(Ptr{var"##Ctag#326"}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{var"##Ctag#326"}, f::Symbol, v)
     return unsafe_store!(getproperty(x, f), v)
 end
 

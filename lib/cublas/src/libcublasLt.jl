@@ -855,6 +855,7 @@ end
     CUBLASLT_MATMUL_MATRIX_SCALE_VEC128_32F = 4
     CUBLASLT_MATMUL_MATRIX_SCALE_BLK128x128_32F = 5
     CUBLASLT_MATMUL_MATRIX_SCALE_PER_BATCH_SCALAR_32F = 6
+    CUBLASLT_MATMUL_MATRIX_SCALE_VEC16_UE5M3 = 8
     CUBLASLT_MATMUL_MATRIX_SCALE_VEC128_MN_K4_UE8M0 = 12
     CUBLASLT_MATMUL_MATRIX_SCALE_VEC32_MN_K4_UE8M0 = 13
     CUBLASLT_MATMUL_MATRIX_SCALE_END = 14
@@ -1277,6 +1278,7 @@ end
     CUBLASLT_MATMUL_PREF_GROUPED_AVERAGE_REDUCTION_DIM = 13
     CUBLASLT_MATMUL_PREF_GROUPED_DESC_D_AVERAGE_ROWS = 14
     CUBLASLT_MATMUL_PREF_GROUPED_DESC_D_AVERAGE_COLS = 15
+    CUBLASLT_MATMUL_PREF_A_EQUALS_B = 16
 end
 
 @checked function cublasLtMatmulPreferenceInit_internal(pref, size)
@@ -1505,7 +1507,7 @@ end
     @gcsafe_ccall libcublasLt.cublasLtLoggerSetMask(mask::Cint)::cublasStatus_t
 end
 
-# no prototype is found for this function at cublasLt.h:2918:29, please use with caution
+# no prototype is found for this function at cublasLt.h:2931:29, please use with caution
 @checked function cublasLtLoggerForceDisable()
     @gcsafe_ccall libcublasLt.cublasLtLoggerForceDisable()::cublasStatus_t
 end
