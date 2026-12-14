@@ -287,6 +287,11 @@ end
             CG.memcpy_async(tb, pointer(output, i), pointer(local_smem), bytes_per_copy)
             CG.wait(tb)
 
+            # with more than one warp, `coalesced_threads` yields one group per warp, all
+            # sharing the same shared memory buffer. keep warps from overwriting it with the
+            # next chunk while another warp is still reading from it.
+            sync_threads()
+
             i += elements_per_copy
         end
     end
