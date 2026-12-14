@@ -16,8 +16,8 @@ are listed as subsections of the minor release they belong to.
 ## v6.6 (unreleased)
 
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
-CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28 and
-GPUArrays 12.3.
+CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28,
+GPUArrays 12.3 and GPUCompiler 2.29.
 
 The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
 cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
@@ -83,6 +83,11 @@ deprecated (see *Deprecations* below).
   that JLLs with CPU builds use those.
 - Kernel launches no longer allocate on the host on Julia 1.12 and later, so code that
   launches many kernels no longer builds up garbage.
+- Kernels that index a tuple or struct argument with a run-time value, or (from compute
+  capability 7.0 and PTX ISA 7.7) pass it to a function that isn't inlined, read it where
+  it is passed instead of copying it to every thread's stack first, when they only read
+  that copy: a kernel indexing a 2 KiB tuple argument runs 250x faster (41.8 ms to
+  164 µs on an RTX 5080).
 - `CUDA.@time` and `CUDA.@timed` report the kernels compiled and the synchronizations with
   the GPU, so tests can check that a warm call doesn't compile or wait.
 - `CUDA.@profile` reports how long every GPU was busy and idle, and

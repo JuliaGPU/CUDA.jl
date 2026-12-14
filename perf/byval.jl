@@ -41,6 +41,49 @@ function add!(y, x1, x2)
     @cuda blocks = blocks, 1          threads = threads kernel_add_mat(m1 * n1, x1, x2, y)
 end
 
+# swap two arrays in a loop
+function kernel_pingpong(n, a, b)
+    i = (blockIdx().x-1i32) * blockDim().x + threadIdx().x
+    if i <= n
+        src, dst = a, b
+        for _ in 1:8
+            @inbounds dst[i] = src[i] * 0.5f0 + 1f0
+            src, dst = dst, src
+        end
+    end
+    return
+end
+
+function pingpong!(a, b)
+    blocks = (length(a) + threads - 1) ÷ threads
+    @cuda blocks threads kernel_pingpong(length(a), a, b)
+end
+
+# index a tuple dynamically
+function kernel_lookup(n, y, x, t)
+    i = (blockIdx().x-1i32) * blockDim().x + threadIdx().x
+    if i <= n
+        @inbounds y[i] = x[i] * t[i % length(t) + 1]
+    end
+    return
+end
+
+# the same, after choosing between two tuples
+function kernel_select_lookup(n, y, x, t1, t2)
+    i = (blockIdx().x-1i32) * blockDim().x + threadIdx().x
+    if i <= n
+        t = isodd(i) ? t1 : t2
+        @inbounds y[i] = x[i] * t[i % length(t) + 1]
+    end
+    return
+end
+
+function lookup!(y, x, t...)
+    blocks = (length(y) + threads - 1) ÷ threads
+    kernel = length(t) == 1 ? kernel_lookup : kernel_select_lookup
+    @cuda blocks threads kernel(length(y), y, x, t...)
+end
+
 function main()
     results = BenchmarkGroup()
 
@@ -65,6 +108,12 @@ function main()
     for slices = 1:num_z_slices
         results["slices=$slices"] = @benchmark CUDA.@sync blocking=true add_z_slices!($y1[1:$slices], $x1[1:$slices], $x2[1:$slices])
     end
+
+    results["pingpong"] = @benchmark CUDA.@sync blocking=true pingpong!($x1[1], $y1[1])
+    t1 = ntuple(Float32, 32)
+    t2 = ntuple(i -> -Float32(i), 32)
+    results["lookup"] = @benchmark CUDA.@sync blocking=true lookup!($y1[1], $x1[1], $t1)
+    results["select and lookup"] = @benchmark CUDA.@sync blocking=true lookup!($y1[1], $x1[1], $t1, $t2)
 
     # BenchmarkTools captures inputs, JuliaCI/BenchmarkTools.jl#127, so forcibly free them
     CUDA.unsafe_free!.(x1)

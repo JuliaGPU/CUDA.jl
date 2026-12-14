@@ -818,6 +818,57 @@ end
 end
 
 
+@testset "dynamically indexed arguments" begin
+    # aggregate arguments are read in parameter space, also when indexed dynamically
+    function select_kernel(out, t, u)
+        i = threadIdx().x
+        v = isodd(i) ? t : u
+        @inbounds out[i] = t[i] + v[length(t) + 1 - i]
+        return
+    end
+    t = ntuple(Float32, 64)
+    u = ntuple(i -> -Float32(i), 64)
+    out = CUDA.zeros(Float32, 64)
+    @cuda threads=64 select_kernel(out, t, u)
+    @test Array(out) == [t[i] + (isodd(i) ? t : u)[65 - i] for i in 1:64]
+
+    function kernel(out, t)
+        i = threadIdx().x
+        @inbounds out[i] = t[i]
+        return
+    end
+    t = ntuple(Float32, 256)
+    out = CUDA.zeros(Float32, 256)
+    @cuda threads=256 kernel(out, t)
+    @test Array(out) == collect(t)
+
+    # also when passed to a function that isn't inlined
+    @noinline child(t, i) = @inbounds t[i]
+    function call_kernel(out, t, i)
+        @inbounds out[threadIdx().x] = child(t, i + threadIdx().x)
+        return
+    end
+    @cuda threads=32 call_kernel(out, t, 16)
+    @test Array(out)[1:32] == collect(t[17:48])
+
+    # swapping arguments in a loop
+    function pingpong_kernel(a, b, n)
+        i = threadIdx().x
+        src, dst = a, b
+        for _ in 1:n
+            @inbounds dst[i] = src[i] + 1f0
+            src, dst = dst, src
+        end
+        return
+    end
+    a = CUDA.zeros(Float32, 32)
+    b = CUDA.zeros(Float32, 32)
+    @cuda threads=32 pingpong_kernel(a, b, 5)
+    @test Array(b) == fill(5f0, 32)
+    @test Array(a) == fill(4f0, 32)
+end
+
+
 @testset "automatic recompilation" begin
     arr = CuArray(zeros(Int))
 
