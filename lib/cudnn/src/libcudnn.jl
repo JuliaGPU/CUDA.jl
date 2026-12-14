@@ -541,12 +541,16 @@ end
     CUDNN_ATTR_OPERATION_BN_BWD_WEIGHTS_EQ_X_SCALE_DESC = 1629
     CUDNN_ATTR_OPERATION_BN_BWD_WEIGHTS_EQ_BIAS = 1630
     CUDNN_ATTR_OPERATION_REDUCTION_DIMS = 1640
-    CUDNN_ATTR_OPERATION_REDUCTION_INIT_VALUES = 1641
+    CUDNN_ATTR_OPERATION_REDUCTION_IDENTITY_VALUES = 1641
     CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH = 1642
-    CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_ACCUMULATOR_UIDS = 1643
-    CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_CURRENT_UIDS = 1644
+    CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_LHS_UIDS = 1643
+    CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_RHS_UIDS = 1644
     CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_OUTPUT_UIDS = 1645
     CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_COMPUTE_TYPES = 1646
+    CUDNN_ATTR_OPERATION_REDUCTION_IDENTITY_VALUE_TYPES = 1647
+    CUDNN_ATTR_OPERATION_REDUCTION_INIT_VALUES = 1641
+    CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_ACCUMULATOR_UIDS = 1643
+    CUDNN_ATTR_OPERATION_REDUCTION_SUBGRAPH_CURRENT_UIDS = 1644
     CUDNN_ATTR_RESAMPLE_MODE = 1700
     CUDNN_ATTR_RESAMPLE_COMP_TYPE = 1701
     CUDNN_ATTR_RESAMPLE_SPATIAL_DIMS = 1702
@@ -704,6 +708,7 @@ end
     CUDNN_ATTR_OPERATION_SDPA_FWD_SCALE_ODESC = 2827
     CUDNN_ATTR_OPERATION_SDPA_FWD_AMAX_SDESC = 2828
     CUDNN_ATTR_OPERATION_SDPA_FWD_AMAX_ODESC = 2829
+    CUDNN_ATTR_OPERATION_SDPA_FWD_COMP_TYPE = 2830
     CUDNN_ATTR_OPERATION_SDPA_BWD_QDESC = 2851
     CUDNN_ATTR_OPERATION_SDPA_BWD_KDESC = 2852
     CUDNN_ATTR_OPERATION_SDPA_BWD_VDESC = 2853
@@ -864,7 +869,8 @@ end
     CUDNN_NUMERICAL_NOTE_WINOGRAD_TILE_6x6 = 7
     CUDNN_NUMERICAL_NOTE_WINOGRAD_TILE_13x13 = 8
     CUDNN_NUMERICAL_NOTE_STRICT_NAN_PROP = 9
-    CUDNN_NUMERICAL_NOTE_TYPE_COUNT = 10
+    CUDNN_NUMERICAL_NOTE_FULL_PRECISION_MATH = 10
+    CUDNN_NUMERICAL_NOTE_TYPE_COUNT = 11
 end
 
 @cenum cudnnBackendBehaviorNote_t::UInt32 begin
@@ -923,7 +929,8 @@ end
     CUDNN_KNOB_TYPE_SWAP_AB = 43
     CUDNN_KNOB_TYPE_INPUT_TMA_ENABLE = 44
     CUDNN_KNOB_TYPE_OUTPUT_TMA_ENABLE = 45
-    CUDNN_KNOB_TYPE_COUNTS = 46
+    CUDNN_KNOB_TYPE_FULL_PRECISION_MATH = 46
+    CUDNN_KNOB_TYPE_COUNTS = 47
 end
 
 @cenum cudnnBackendLayoutType_t::UInt32 begin
@@ -4013,6 +4020,40 @@ struct cudnnGnnCscGraph_t
     cscRevOffsets::Ptr{Cvoid}
 end
 
+@checked function cudnnGnnAggHgBasisPostForward(stream, graph, edgeTypes, nEdgeTypes,
+                                                srcFeatures, weightsComb, output, dim,
+                                                nBases, concatOwn, normByEdgeType)
+    initialize_context()
+    @gcsafe_ccall libcudnn.cudnnGnnAggHgBasisPostForward(stream::cudaStream_t,
+                                                         graph::Ref{cudnnGnnCscGraph_t},
+                                                         edgeTypes::CuPtr{Int32},
+                                                         nEdgeTypes::Cint,
+                                                         srcFeatures::CuPtr{Cfloat},
+                                                         weightsComb::CuPtr{Cfloat},
+                                                         output::CuPtr{Cfloat}, dim::Cint,
+                                                         nBases::Cint, concatOwn::Cint,
+                                                         normByEdgeType::Cint)::cudnnStatus_t
+end
+
+@checked function cudnnGnnAggHgBasisPostBackward(stream, graph, edgeTypes, nEdgeTypes,
+                                                 gradOutput, srcFeatures, weightsComb,
+                                                 gradSrcFeatures, gradWeights, dim, nBases,
+                                                 concatOwn, normByEdgeType)
+    initialize_context()
+    @gcsafe_ccall libcudnn.cudnnGnnAggHgBasisPostBackward(stream::cudaStream_t,
+                                                          graph::Ref{cudnnGnnCscGraph_t},
+                                                          edgeTypes::CuPtr{Int32},
+                                                          nEdgeTypes::Cint,
+                                                          gradOutput::CuPtr{Cfloat},
+                                                          srcFeatures::CuPtr{Cfloat},
+                                                          weightsComb::CuPtr{Cfloat},
+                                                          gradSrcFeatures::CuPtr{Cfloat},
+                                                          gradWeights::CuPtr{Cfloat},
+                                                          dim::Cint, nBases::Cint,
+                                                          concatOwn::Cint,
+                                                          normByEdgeType::Cint)::cudnnStatus_t
+end
+
 @checked function cudnnGnnAggSimpleForward(stream, graph, nodeFeatures, edgeFeatures,
                                            concatFeatures, output, outPositions,
                                            nodeFeatDim, edgeFeatDim, concatFeatDim,
@@ -4165,11 +4206,68 @@ end
                                                     gradType::cudnnDataType_t)::cudnnStatus_t
 end
 
+@checked function cudnnGnnMhaSimpleForward(stream, graph, keyFeatures, queryFeatures,
+                                           valueFeatures, edgeFeatures, scoreBias,
+                                           scoreWeight, dropoutMask, output, smScores,
+                                           dimNode, normByDim, params, dataType)
+    initialize_context()
+    @gcsafe_ccall libcudnn.cudnnGnnMhaSimpleForward(stream::cudaStream_t,
+                                                    graph::Ref{cudnnGnnCscGraph_t},
+                                                    keyFeatures::CuPtr{Cvoid},
+                                                    queryFeatures::CuPtr{Cvoid},
+                                                    valueFeatures::CuPtr{Cvoid},
+                                                    edgeFeatures::CuPtr{Cvoid},
+                                                    scoreBias::CuPtr{Cfloat},
+                                                    scoreWeight::CuPtr{Cfloat},
+                                                    dropoutMask::CuPtr{Cfloat},
+                                                    output::CuPtr{Cvoid},
+                                                    smScores::CuPtr{Cvoid}, dimNode::Cint,
+                                                    normByDim::Cint,
+                                                    params::Ref{cudnnGnnMhaParams_t},
+                                                    dataType::cudnnDataType_t)::cudnnStatus_t
+end
+
+@checked function cudnnGnnMhaSimpleBackward(stream, graph, gradOutput, keyFeatures,
+                                            queryFeatures, valueFeatures, edgeFeatures,
+                                            scoreWeight, smScores, dropoutMask,
+                                            gradAttention, gradKeyFeatures,
+                                            gradQueryFeatures, gradValueFeatures,
+                                            gradEdgeFeatures, gradWorkspace, gradSmScores,
+                                            gradScoreBias, gradScoreWeight, dimNode,
+                                            normByDim, params, dataType, gradType)
+    initialize_context()
+    @gcsafe_ccall libcudnn.cudnnGnnMhaSimpleBackward(stream::cudaStream_t,
+                                                     graph::Ref{cudnnGnnCscGraph_t},
+                                                     gradOutput::CuPtr{Cvoid},
+                                                     keyFeatures::CuPtr{Cvoid},
+                                                     queryFeatures::CuPtr{Cvoid},
+                                                     valueFeatures::CuPtr{Cvoid},
+                                                     edgeFeatures::CuPtr{Cvoid},
+                                                     scoreWeight::CuPtr{Cfloat},
+                                                     smScores::CuPtr{Cvoid},
+                                                     dropoutMask::CuPtr{Cfloat},
+                                                     gradAttention::CuPtr{Cfloat},
+                                                     gradKeyFeatures::CuPtr{Cvoid},
+                                                     gradQueryFeatures::CuPtr{Cvoid},
+                                                     gradValueFeatures::CuPtr{Cvoid},
+                                                     gradEdgeFeatures::CuPtr{Cvoid},
+                                                     gradWorkspace::CuPtr{Cvoid},
+                                                     gradSmScores::CuPtr{Cvoid},
+                                                     gradScoreBias::CuPtr{Cvoid},
+                                                     gradScoreWeight::CuPtr{Cvoid},
+                                                     dimNode::Cint, normByDim::Cint,
+                                                     params::Ref{cudnnGnnMhaParams_t},
+                                                     dataType::cudnnDataType_t,
+                                                     gradType::cudnnDataType_t)::cudnnStatus_t
+end
+
 const CUDNN_MAX_SM_MAJOR_NUMBER = 12
 
 const CUDNN_MAX_SM_MINOR_NUMBER = 1
 
 const CUDNN_DIM_MAX = 8
+
+const CUDNN_HAS_FULL_PRECISION_MATH_NUMERICAL_NOTE = 1
 
 const CUDNN_LRN_MIN_N = 1
 
