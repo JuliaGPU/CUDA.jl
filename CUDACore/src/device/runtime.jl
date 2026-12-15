@@ -130,12 +130,3 @@ struct KernelState
 end
 
 @inline @generated kernel_state() = GPUCompiler.kernel_state_value(KernelState)
-
-
-## other
-
-# GPUCompiler's runtime calls this when device `malloc` fails, right before it throws. throw
-# here instead, so that the exception says which memory ran out.
-@device_function function report_oom(sz)
-    GPUCompiler.@gputhrow "OutOfMemoryError" "Device heap allocation failed. To increase the heap, call `CUDA.limit!(CUDA.LIMIT_MALLOC_HEAP_SIZE, bytes)` before a kernel that uses device `malloc` or `free` is loaded in this context."
-end

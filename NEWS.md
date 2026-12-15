@@ -52,6 +52,14 @@ deprecated (see *Deprecations* below).
   compile in kernels, instead of failing with errors from its internals. That includes
   fragments with another number of elements than the operation's, which `store_d` and
   `mma` used to truncate.
+- Julia objects that kernels allocate and the optimizer doesn't remove, like an `MVector`
+  passed to a function that isn't inlined, are stored in the thread's own stack memory
+  instead of on the device heap, which repeated launches used to exhaust because it was
+  never freed (#38). Pointers to these objects must not be passed to other threads or
+  kernels, or kept across launches; the compiler can't detect this. An object that the
+  compiler can't prove dead by the end of the loop iteration or recursive call that
+  allocates it fails to compile with an "unsupported allocation" error. The device-side
+  `malloc` is unaffected.
 
 *New features*:
 
@@ -190,8 +198,7 @@ deprecated (see *Deprecations* below).
 
 - Kernels no longer print a message when they throw. The `KernelException` reported on
   the host names the exception, its reason, and the thread and block that threw it, and
-  has a device stack trace at debug level 2. Running out of the device heap is reported
-  as an `OutOfMemoryError`.
+  has a device stack trace at debug level 2.
 - `CUBLASError` uses cuBLAS's own status names and descriptions.
 
 *Deprecations*:

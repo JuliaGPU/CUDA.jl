@@ -2141,3 +2141,77 @@ end
 end
 
 ############################################################################################
+
+using StaticArrays: MVector
+
+struct ScratchArrays
+    a::MVector{4,Float32}
+    b::MVector{4,Float32}
+    c::MVector{4,Float32}
+end
+@noinline scratch_sum(s::ScratchArrays, i::Int) = @inbounds s.a[i] + s.b[i] + s.c[i]
+@noinline scratch_array(x::Float32) = MVector{4,Float32}(x, x + 1f0, x + 2f0, x + 3f0)
+@noinline scratch_first(v::MVector{4,Float32}) = @inbounds v[1]
+
+@testset "objects in thread memory" begin
+
+n = 256
+src = CuArray(Float32.(1:n))
+dst = CUDA.zeros(Float32, n)
+
+# objects reached through an aggregate passed to a function that isn't inlined
+function aggregate!(dst, src)
+    i = Int(threadIdx().x)
+    x = @inbounds src[i]
+    s = ScratchArrays(scratch_array(x), scratch_array(2x), scratch_array(3x))
+    @inbounds dst[i] = scratch_sum(s, (i - 1) % 4 + 1)
+    return
+end
+@cuda threads=n aggregate!(dst, src)
+@test Array(dst) == Float32[6i + 3((i - 1) % 4) for i in 1:n]
+
+# returned from a function, both live at once, and selected at run time
+function select!(dst, src)
+    i = Int(threadIdx().x)
+    x = @inbounds src[i]
+    a = scratch_array(x)
+    b = scratch_array(1000x)
+    t = (a, b)
+    @inbounds t[i % 2 + 1][1] = 0f0
+    @inbounds dst[i] = a[1] + b[1]
+    return
+end
+@cuda threads=n select!(dst, src)
+@test Array(dst) == Float32[isodd(i) ? i : 1000i for i in 1:n]
+
+# a fresh object per loop iteration, which used to exhaust the device heap across launches
+function loop!(dst, src)
+    i = Int(threadIdx().x)
+    x = @inbounds src[i]
+    acc = 0f0
+    for k in 1:100
+        acc += scratch_first(scratch_array(x + k))
+    end
+    @inbounds dst[i] = acc
+    return
+end
+for _ in 1:300
+    @cuda threads=n loop!(dst, src)
+end
+@test Array(dst) == Float32[sum(i + k for k in 1:100) for i in 1:n]
+
+# the previous iteration's object is still live when the next one is allocated
+function carried!(dst, src)
+    i = Int(threadIdx().x)
+    v = scratch_array(@inbounds src[i])
+    for k in 1:i
+        w = scratch_array(Float32(k))
+        @inbounds w[1] += v[1]
+        v = w
+    end
+    @inbounds dst[i] = v[1]
+    return
+end
+@test_throws "may outlive the loop iteration" @cuda launch=false carried!(dst, src)
+
+end
