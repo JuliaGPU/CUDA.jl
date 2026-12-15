@@ -6,9 +6,7 @@ context. See [`has_nvml`](@ref) and [`NVML.Device`](@ref).
 module NVML
 
 using GPUToolbox
-
-using CUDACore
-import CUDACore: name, uuid
+using GPUToolbox: @public
 
 using CEnum: @cenum
 
@@ -30,6 +28,20 @@ else
     "libnvidia-ml.so.1"
 end
 
+function is_tegra()
+    if !Sys.islinux()
+        return false
+    end
+    if isfile("/etc/nv_tegra_release")
+        return true
+    end
+    if isfile("/proc/device-tree/compatible") &&
+        contains(read("/proc/device-tree/compatible", String), "tegra")
+        return true
+    end
+    return false
+end
+
 """
     has_nvml() -> Bool
 
@@ -39,7 +51,7 @@ Tegra devices, where it can't look up the NVML device of a `CuDevice`. Check thi
 """
 function has_nvml()
     @memoize begin
-        if CUDACore.is_tegra()
+        if is_tegra()
             # XXX: even though Orin supports NVML, we don't know how to
             #      look up the device (CUDA.jl#2580)
             return false

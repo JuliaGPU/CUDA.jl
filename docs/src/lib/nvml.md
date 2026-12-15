@@ -7,7 +7,8 @@ CurrentModule = NVML
 NVML, the NVIDIA Management Library, reports the state of the GPUs in the system: their
 clocks, power draw, temperature, memory use and the processes using them. It ships with the
 driver and doesn't need a CUDA context, so it can also see GPUs that CUDA.jl doesn't use.
-`CUDA.versioninfo()` uses it when it is available.
+`CUDA.versioninfo()` uses it when it is available. The NVML package doesn't depend on the
+rest of CUDA.jl, so it can also be loaded on its own with `using NVML`.
 
 The module offers NVML at two levels:
 

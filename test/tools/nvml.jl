@@ -14,6 +14,13 @@ macro test_maybe(ex)
     end
 end
 
+@testset "shared functions" begin
+    @test CUDA.name === NVML.name
+    @test CUDA.uuid === NVML.uuid
+    @test CUDA.is_tegra === NVML.is_tegra
+    @test !NVML.is_tegra() || !has_nvml()
+end
+
 if !has_nvml()
 @warn "NVML not available, skipping tests"
 else
@@ -70,7 +77,6 @@ end
     let dev = NVML.Device(uuid(cuda_dev); mig)
         @test NVML.uuid(dev) == uuid(cuda_dev)
         @test NVML.name(dev) == name(cuda_dev)
-        # NVML's methods extend CUDA.jl's functions
         @test name(dev) == NVML.name(dev)
         @test uuid(dev) == NVML.uuid(dev)
 
