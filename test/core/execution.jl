@@ -309,6 +309,41 @@ end
 end
 
 
+@testset "ptxas flags" begin
+    function ptxas_kernel(a)
+        i = threadIdx().x
+        @inbounds a[i] += one(eltype(a))
+        return
+    end
+
+    a = CuArray(Float32.(1:32))
+    @cuda threads=32 ptxas_flags=`--warn-on-spills` ptxas_kernel(a)
+    @cuda threads=32 ptxas_flags=["--warn-on-spills", "--opt-level", "1"] ptxas_kernel(a)
+    @test Array(a) == Float32.(3:34)
+
+    # the flags are part of the cache key
+    flagged = @cuda launch=false ptxas_flags=`--opt-level 1` ptxas_kernel(a)
+    @test flagged !== @cuda launch=false ptxas_flags=String[] ptxas_kernel(a)
+    @test flagged === @cuda launch=false ptxas_flags=["--opt-level", "1"] ptxas_kernel(a)
+    flags = ["--opt-level", "2"]
+    before = @cuda launch=false ptxas_flags=flags ptxas_kernel(a)
+    flags[2] = "3"
+    @test before !== @cuda launch=false ptxas_flags=flags ptxas_kernel(a)
+
+    # they reach ptxas
+    err = try
+        @cuda launch=false ptxas_flags=`--not-a-ptxas-flag` ptxas_kernel(a)
+        nothing
+    catch err
+        err
+    end
+    @test err isa ErrorException && occursin("--not-a-ptxas-flag", err.msg)
+
+    # a string would be ambiguous: one flag, or a command line?
+    @test_throws ArgumentError @cuda launch=false ptxas_flags="--warn-on-spills" ptxas_kernel(a)
+end
+
+
 @testset "relocatable device code" begin
     @noinline rdc_increment(x) = x + one(x)
     function rdc_kernel(a)

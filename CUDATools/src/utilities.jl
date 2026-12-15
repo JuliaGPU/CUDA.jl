@@ -95,6 +95,7 @@ function versioninfo(io::IO=stdout)
     prefs = [
         "nonblocking_synchronization" => Preferences.load_preference(CUDACore, "nonblocking_synchronization"),
         "default_memory" => Preferences.load_preference(CUDACore, "default_memory"),
+        "ptxas_flags" => Preferences.load_preference(CUDACore, "ptxas_flags"),
         "CUDA_Runtime_jll.version" => Preferences.load_preference(CUDA_Runtime_jll, "version"),
         "CUDA_Runtime_jll.local" => Preferences.load_preference(CUDA_Runtime_jll, "local"),
         "CUDA_Compiler_jll.version" => Preferences.load_preference(CUDA_Compiler_jll, "version"),
