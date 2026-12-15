@@ -335,7 +335,7 @@ function take_ownership!(managed::Managed{M}; state=active_state(),
     source_device = managed.mem.dev
 
     # enable peer-to-peer access
-    if maybe_enable_peer_access(state.device, source_device) != 1
+    if !maybe_enable_peer_access(state.device, source_device)
         throw(ArgumentError(
             """cannot take the GPU address of inaccessible device memory.
 
