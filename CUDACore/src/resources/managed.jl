@@ -344,12 +344,11 @@ function take_ownership!(managed::Managed{M}; state=active_state(),
                by calling `CUDA.device!($(deviceid(source_device)))`, or copy the data to an array allocated on device $(deviceid(state.device))."""))
     end
 
-    # set pool visibility
-    # XXX: disabled because of NVIDIA bug #6098762
-    #if stream_ordered(source_device)
-    #  pool = pool_create(source_device)
-    #  access!(pool, state.device, ACCESS_FLAGS_PROT_READWRITE)
-    #end
+    # Context peer access doesn't cover stream-ordered allocations. Only change
+    # permissions on our own pool, never on memory imported with unsafe_wrap.
+    if managed.owned_allocation && managed.mem.async && pool_peer_access_supported()
+      enable_pool_peer_access!(device_pool(source_device).pool, state.device)
+    end
   end
 
   # accessing memory on another stream: ensure the data is ready and take ownership.

@@ -1548,6 +1548,49 @@ if length(devices()) > 1
     device!(dev)
   end
 
+  @testset "peer access to pooled memory" begin
+    # A copy can succeed by staging through the host even when the peer can't
+    # access the pool. Check the permission on the destination pool as well.
+    function pool_access(owner, peer)
+      location = Ref{CUDACore.CUmemLocation}()
+      GC.@preserve location begin
+        ptr = Base.unsafe_convert(Ptr{CUDACore.CUmemLocation}, location)
+        ptr.type = CUDACore.CU_MEM_LOCATION_TYPE_DEVICE
+        ptr.id = deviceid(peer)
+      end
+      flags = Ref{CUDACore.CUmemAccess_flags}()
+      CUDACore.cuMemPoolGetAccess(flags, CUDA.pool_create(owner), location)
+      return flags[]
+    end
+
+    increment!(a) = (a[1] += Int32(1); return)
+    for (src, dst) in ((dev, other_dev), (other_dev, dev))
+      CUDACore.stream_ordered(dst) || continue
+      device!(src) do
+        a = CuArray{Int32,1,CUDA.DeviceMemory}([41])
+        b = device!(dst) do
+          CuArray{Int32,1,CUDA.DeviceMemory}([0])
+        end
+        before = pool_access(dst, src)
+        copyto!(b, a)
+        @test Array(b) == [41]
+        after = pool_access(dst, src)
+        if !CUDACore.maybe_enable_peer_access(src, dst)
+          @test after == before
+          @test_throws ArgumentError pointer(b)
+        elseif CUDACore.pool_peer_access_supported()
+          @test after == CUDA.ACCESS_FLAGS_PROT_READWRITE
+          if after == CUDA.ACCESS_FLAGS_PROT_READWRITE
+            @cuda increment!(b)
+            @test Array(b) == [42]
+          end
+        else
+          @test after == before
+        end
+      end
+    end
+  end
+
   @testset "copies between host and device memory on another device" begin
     device!(other_dev) do
       h = CuArray{Float32,1,CUDA.HostMemory}([1, 2, 3])

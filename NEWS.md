@@ -145,6 +145,9 @@ deprecated (see *Deprecations* below).
   ([#3596](https://github.com/JuliaGPU/CUDA.jl/issues/3596)).
 - Unified memory is no longer allocated from a CUDA managed memory pool, which on driver
   615 (CUDA 13.4) could lose data that the CPU wrote.
+- Peer GPUs can again access CUDA.jl's device memory pools on driver 620 or newer
+  with CUDA driver API 13.5 or newer. This avoids staging copies through host memory
+  on supported systems. CUDA.jl uses NVML to check the installed driver version.
 - LinearAlgebra's products, triangular operations and BLAS 1 functions of `CuArray`s now
   use GPUArrays' BLAS dispatch: `false` is a strong zero in `mul!`, `rmul!`, `axpby!`
   and `rotate!`, and `dot` of adjoints is correct. Views that cuBLAS can't address use

@@ -6,6 +6,28 @@ function stream_ordered(dev::CuDevice)
   end::Bool
 end
 
+# Granting pool access could silently corrupt peer copies on older drivers (#3112).
+# R620 adds IOMMU and PCI ACS checks to the peer APIs. Check both versions since a
+# forward-compatible libcuda can expose CUDA 13.5 on an older system driver.
+function pool_peer_access_supported()
+  @memoize begin
+    try
+      driver_version() >= v"13.5" && NVML.has_nvml() && NVML.driver_version() >= v"620"
+    catch err
+      err isa Union{NVML.NVMLError, ArgumentError} || rethrow()
+      @debug "Could not determine the NVIDIA driver version" exception=(err, catch_backtrace())
+      false
+    end
+  end::Bool
+end
+
+# The permission applies to both existing and future allocations from this pool.
+function enable_pool_peer_access!(pool::CuMemoryPool, dev::CuDevice)
+  @memoize key=(pool, dev)::Tuple{CuMemoryPool,CuDevice} begin
+    access!(pool, dev, ACCESS_FLAGS_PROT_READWRITE)
+  end::Nothing
+end
+
 # whether memory can be freed in stream order, which is also supported for memory that wasn't
 # allocated from a pool
 function async_free_supported(dev::CuDevice)
