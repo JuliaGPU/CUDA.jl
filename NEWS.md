@@ -77,6 +77,10 @@ deprecated (see *Deprecations* below).
   the largest, are passed through device memory, which every launch uploads, instead of
   raising an error. `JULIA_DEBUG=CUDACore` reports which ones when compiling a kernel
   ([#2119](https://github.com/JuliaGPU/CUDA.jl/issues/2119)).
+- `sqrt_*` and `rcp_*` for `Float32` and `Float64` complete the directed-rounding
+  intrinsics (`rn`, `rz`, `rm` and `rp` suffixes) next to `add_*`, `mul_*`, `div_*` and
+  `fma_*`. `Float32(x::Float64, r)` with `r` being `RoundToZero`, `RoundDown` or `RoundUp`
+  compiles to a single conversion instruction on the device.
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
   ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a
