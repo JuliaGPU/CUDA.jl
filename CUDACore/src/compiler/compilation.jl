@@ -38,6 +38,17 @@ end
 const CUDACompilerConfig = CompilerConfig{PTXCompilerTarget, CUDACompilerParams}
 const AnyCUDAJob = CompilerJob{PTXCompilerTarget, <:AbstractCUDACompilerParams}
 
+# run the compiler in the world at the end of `__init__`, where the code precompiled for it
+# is still valid after packages loaded later invalidate methods it uses. only for our own
+# parameters: other packages subtype `AbstractCUDACompilerParams` and add compiler methods
+# for their parameters after we initialized (e.g. cuFFT's callbacks).
+GPUCompiler.compiler_world(@nospecialize(job::CompilerJob{PTXCompilerTarget,CUDACompilerParams})) =
+    initialization_world
+
+# for `CUDA.return_type`, which is defined after the compiler world
+device_return_type(@nospecialize(job::CompilerJob), @nospecialize(sig)) =
+    Core.Compiler._return_type(GPUCompiler.get_interpreter(job), sig)
+
 # CUDA 10.2 is the oldest supported toolkit, and Maxwell is the oldest supported GPU.
 const minreq = (; ptx=v"6.5", sm=sm"50")
 
@@ -445,6 +456,12 @@ function compile(@nospecialize(job::CompilerJob))
     return (; image, ptx.entry, ptx.relocations, ptx.exception_sites, ptx.param_spill)
 end
 
+const PTXResult = @NamedTuple{asm::String, entry::String,
+                              relocations::GPUCompiler.Relocations,
+                              exception_sites::Vector{GPUCompiler.ExceptionSite},
+                              param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan},
+                              needs_cudadevrt::Bool}
+
 # check that the kernel can be launched, and lower it to PTX
 function emit_ptx(@nospecialize(job::CompilerJob))
     check_argument_layout(job)
@@ -463,11 +480,14 @@ function emit_ptx(@nospecialize(job::CompilerJob))
                          "__nvvm_reflect" #= TODO: should have been optimized away =#]
         needs_cudadevrt = !isempty(setdiff(map(f -> f.name, undefined_fs), intrinsic_fns))
 
-        (; asm, entry=meta.entry.name, meta.relocations, meta.exception_sites,
-           meta.param_spill, needs_cudadevrt)
+        PTXResult((asm, meta.entry.name, meta.relocations, meta.exception_sites,
+                   meta.param_spill, needs_cudadevrt))
     end
     try
-        return invoke_frozen(GPUCompiler.compile, inspect, :asm, job)
+        # (calls in another world aren't inferred)
+        return GPUCompiler.invoke_compiler(job) do job
+            GPUCompiler.compile(inspect, :asm, job)
+        end::PTXResult
     catch err
         err isa GPUCompiler.ParamBudgetError || rethrow()
         throw_param_budget_error(job, err)

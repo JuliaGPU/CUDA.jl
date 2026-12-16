@@ -260,8 +260,7 @@ for method in (:code_typed, :code_warntype, :code_llvm, :code_native)
             source = methodinstance(typeof(func), Base.to_tuple_type(types))
             config = CUDACore.compiler_config(device(); kernel, compiler_kwargs...)
             job = CompilerJob(source, config)
-            # use frozen world to avoid recompiling the compiler infrastructure
-            CUDACore.invoke_frozen(GPUCompiler.$method, $(args...); kwargs...)
+            GPUCompiler.$method($(args...); kwargs...)
         end
         $method(@nospecialize(func), @nospecialize(types); kwargs...) =
             $method(stdout, func, types; kwargs...)
@@ -279,9 +278,8 @@ function return_type(@nospecialize(func), @nospecialize(tt))
     source = methodinstance(typeof(func), tt)
     config = CUDACore.compiler_config(device())
     job = CompilerJob(source, config)
-    interp = GPUCompiler.get_interpreter(job)
     sig = Base.signature_type(func, tt)
-    Core.Compiler._return_type(interp, sig)
+    GPUCompiler.invoke_compiler(CUDACore.device_return_type, job, sig)::Type
 end
 
 

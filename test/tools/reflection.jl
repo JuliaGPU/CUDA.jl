@@ -92,3 +92,70 @@
     @test CUDA.return_type(getindex, Tuple{CuDeviceArray{Float32,1,1},Int32}) === Float32
     @test CUDA.return_type(getindex, Tuple{Base.RefValue{Integer}}) === Integer
 end
+
+# a method of the compiler and an `IO` type, defined after the world that CUDA.jl's compiler
+# runs in (the one it was initialized in)
+const late_compiler_calls = Ref(0)
+const GPUCompiler = CUDACore.GPUCompiler
+function GPUCompiler.get_interpreter(
+        job::GPUCompiler.CompilerJob{GPUCompiler.PTXCompilerTarget,CUDACore.CUDACompilerParams})
+    late_compiler_calls[] += 1
+    @invoke GPUCompiler.get_interpreter(job::GPUCompiler.CompilerJob)
+end
+
+struct LateIO <: IO
+    buf::IOBuffer
+end
+Base.unsafe_write(io::LateIO, p::Ptr{UInt8}, n::UInt) = unsafe_write(io.buf, p, n)
+Base.write(io::LateIO, b::UInt8) = write(io.buf, b)
+
+@testset "compiler world" begin
+    # launches and reflection compile the same code, ignoring the late method
+    function late_kernel(a)
+        @inbounds a[1] = 1
+        return
+    end
+    a = CuArray([0])
+    tt = Tuple{typeof(cudaconvert(a))}
+    @cuda late_kernel(a)
+    CUDA.code_typed(late_kernel, tt)
+    CUDA.code_llvm(devnull, late_kernel, tt; kernel=true)
+    CUDA.code_ptx(devnull, late_kernel, tt; kernel=true)
+    @device_code_typed @cuda late_kernel(a)
+    @device_code_llvm io=devnull @cuda late_kernel(a)
+    @device_code_ptx io=devnull @cuda late_kernel(a)
+    @test CUDA.return_type(late_kernel, tt) === Nothing
+    @test late_compiler_calls[] == 0
+
+    # results are printed in the caller's world
+    for f in (io -> CUDA.code_warntype(io, late_kernel, tt),
+              io -> CUDA.code_llvm(io, late_kernel, tt; kernel=true),
+              io -> CUDA.code_ptx(io, late_kernel, tt; kernel=true),
+              io -> @device_code_ptx(io=io, @cuda late_kernel(a)))
+        io = LateIO(IOBuffer())
+        f(io)
+        @test occursin("late_kernel", String(take!(io.buf)))
+    end
+
+    # for working on the compiler, both can use the latest world instead (for the rest of
+    # the session, so in a process of its own)
+    script = """
+        using CUDA
+        const GPUCompiler = CUDA.CUDACore.GPUCompiler
+        GPUCompiler.unfreeze_compiler!()
+        const calls = Ref(0)
+        function GPUCompiler.get_interpreter(
+                job::GPUCompiler.CompilerJob{GPUCompiler.PTXCompilerTarget,CUDA.CUDACore.CUDACompilerParams})
+            calls[] += 1
+            @invoke GPUCompiler.get_interpreter(job::GPUCompiler.CompilerJob)
+        end
+        kernel() = return
+        @cuda kernel()
+        launch_calls = calls[]
+        @device_code_llvm io=devnull @cuda kernel()
+        println(launch_calls > 0, " ", calls[] > launch_calls)
+        """
+    proc, out, err = julia_exec(`-e $script`)
+    @test success(proc)
+    @test strip(out) == "true true"
+end
