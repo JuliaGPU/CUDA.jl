@@ -94,6 +94,9 @@ deprecated (see *Deprecations* below).
   it is passed instead of copying it to every thread's stack first, when they only read
   that copy: a kernel indexing a 2 KiB tuple argument runs 250x faster (41.8 ms to
   164 µs on an RTX 5080).
+- On Julia 1.14, kernels copy structs a word at a time instead of a byte at a time, and no
+  longer keep chains of struct copies on the stack: a kernel that updates a 256-byte struct
+  by value in a loop runs 6.5x faster (39.8 ms to 6.1 ms on an RTX 5050 Laptop GPU).
 - `CUDA.@time` and `CUDA.@timed` report the kernels compiled and the synchronizations with
   the GPU, so tests can check that a warm call doesn't compile or wait.
 - `CUDA.@profile` reports how long every GPU was busy and idle, and

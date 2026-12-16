@@ -154,7 +154,72 @@ function rewrite_ptx_header(asm, ptx::VersionNumber, sm::SMVersion)
         r"\.target sm_\d+\w*" => ".target $(cpu_name(sm))")
 end
 
+# the longest `memcpy` to write out, in bytes: a longer one is cheaper as the back-end's loop,
+# which takes no code per byte
+const MAX_EXPANDED_COPY = 4096
+
+"""
+    argument_alignment(call, index)
+
+Return the pointer argument's guaranteed alignment in bytes. Use one byte if the attribute is absent.
+"""
+function argument_alignment(call::LLVM.CallBase, index::Integer)::Int
+    attr = get(call.argument_attributes[index], :align, nothing)
+    return attr === nothing ? 1 : Int(LLVM.value(attr))
+end
+
+"""
+    expand_copies!(mod, backend)
+
+Write aligned, nonvolatile NVPTX copies of at most 4096 bytes out as loads and stores of up to 8 bytes.
+NVPTX then sees through a chain of struct copies and removes it.
+It keeps a `memcpy` on the stack, and copies one of more than 64 bytes by single bytes.
+Each word is a vector of LLVM's byte type, which keeps a pointer usable and a poison byte to itself.
+LLVM before version 23 has no such type, so its copies stay as they are.
+Return whether `mod` changed.
+"""
+function expand_copies!(mod::LLVM.Module, backend::Symbol)
+    backend === :nvptx && LLVM.version() >= v"23" || return false
+    memcpy = LLVM.Intrinsic("llvm.memcpy")
+    copies = LLVM.CallInst[call for intrinsic in mod.functions
+                           if LLVM.isintrinsic(intrinsic, memcpy)
+                           for call in LLVM.users(intrinsic)
+                           if call isa LLVM.CallInst && call.called_operand == intrinsic]
+    isempty(copies) && return false
+    changed = false
+    @dispose builder=IRBuilder() begin
+        for copy in copies
+            dst, src, len, volatile = copy.arguments
+            len isa ConstantInt && volatile == ConstantInt(LLVM.Int1Type(), 0) || continue
+            LLVM.width(LLVM.value_type(len)) <= 64 || continue
+            unsigned_bytes = convert(UInt64, len)
+            0 < unsigned_bytes <= MAX_EXPANDED_COPY || continue
+            bytes = Int(unsigned_bytes)
+            align = min(argument_alignment(copy, 1), argument_alignment(copy, 2), 8)
+            align > 1 || continue
+            position!(builder, LLVM.before(copy))
+            offset = 0
+            while offset < bytes
+                width = min(align, prevpow(2, bytes - offset))
+                typ = LLVM.VectorType(LLVM.ByteType(8), width)
+                index = ConstantInt(offset)
+                from = inbounds_gep!(builder, LLVM.Int8Type(), src, [index])
+                to = inbounds_gep!(builder, LLVM.Int8Type(), dst, [index])
+                word = load!(builder, typ, from; align=width)
+                store!(builder, word, to; align=width)
+                offset += width
+            end
+            erase!(copy)
+            changed = true
+        end
+    end
+    return changed
+end
+
 function GPUCompiler.mcgen(@nospecialize(job::AnyCUDAJob), mod::LLVM.Module, format)
+    if format == LLVM.CodeGenFileType.Assembly
+        expand_copies!(mod, job.config.target.backend)
+    end
     asm = invoke(GPUCompiler.mcgen,
                  Tuple{CompilerJob{PTXCompilerTarget}, LLVM.Module, typeof(format)},
                  job, mod, format)
