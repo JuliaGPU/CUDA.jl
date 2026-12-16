@@ -473,6 +473,57 @@ using SpecialFunctions
         end
     end
 
+    @testset "prmt" begin
+        # reference implementation of PTX prmt (default mode)
+        function prmt_ref(x::UInt32, y::UInt32, sel::UInt32)
+            src = UInt64(y) << 32 | UInt64(x)
+            r = UInt32(0)
+            for i in 0:3
+                s = (sel >> (4i)) & 0xf
+                b = UInt8((src >> (8 * (s & 0x7))) & 0xff)
+                if s & 0x8 != 0
+                    b = (b & 0x80) != 0 ? 0xff : 0x00
+                end
+                r |= UInt32(b) << (8i)
+            end
+            r
+        end
+
+        x = 0x8433_7f01
+        y = 0xf005_c080
+        # plain byte selection matches byte_perm; bit 3 replicates the sign of the byte
+        sels = UInt32[0x3210, 0x7654, 0x4251, 0x8888, 0xba98, 0xfedc, 0x9b8a, 0x0c0d]
+
+        function kernel(out, x, y, sels)
+            i = threadIdx().x
+            out[i] = CUDA.prmt(x, y, sels[i])
+            return
+        end
+        out = CuArray{UInt32}(undef, length(sels))
+        @cuda threads=length(sels) kernel(out, x, y, cu(sels))
+        @test Array(out) == prmt_ref.(x, y, sels)
+
+        # sign extension of a packed 8-bit value: replicate byte 0's sign into the top bytes
+        function sext_kernel(out, vs)
+            i = threadIdx().x
+            out[i] = CUDA.prmt(vs[i], 0x0000_0000, 0x8880 % UInt32)
+            return
+        end
+        vs = Int8[-128, -1, 0, 1, 127]
+        out = CuArray{UInt32}(undef, length(vs))
+        @cuda threads=length(vs) sext_kernel(out, CuArray(UInt32.(reinterpret.(UInt8, vs))))
+        @test reinterpret.(Int32, Array(out)) == Int32.(vs)
+
+        # Int32 inputs are reinterpreted, not range-checked
+        function kernel_i32(out, x, y, sel)
+            out[1] = CUDA.prmt(x, y, sel)
+            return
+        end
+        out = CuArray{UInt32}(undef, 1)
+        @cuda kernel_i32(out, reinterpret(Int32, x), reinterpret(Int32, y), Int32(0x3210))
+        @test Array(out)[1] == x
+    end
+
     # dp4a requires sm_61+
     if capability(device()) >= v"6.1"
     @testset "dp4a" begin

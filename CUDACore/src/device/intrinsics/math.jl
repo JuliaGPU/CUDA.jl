@@ -3,7 +3,7 @@
 # we only use libdevice where needed. if possible, we go through LLVM instead,
 # ideally relying on Julia's existing definitions.
 
-@public fma, rsqrt, saturate, byte_perm, dp4a, assume
+@public fma, rsqrt, saturate, byte_perm, prmt, dp4a, assume
 @public add_rn, add_rz, add_rm, add_rp
 @public sub_rn, sub_rz, sub_rm, sub_rp
 @public mul_rn, mul_rz, mul_rm, mul_rp
@@ -284,6 +284,28 @@ end
     y %= UInt32
     z %= UInt32
     ccall("extern __nv_byte_perm", llvmcall, Int32, (UInt32, UInt32, UInt32), x, y, z)
+end
+
+"""
+    prmt(x, y, sel)
+
+Select four bytes from the 64-bit value formed by `y` (high) and `x` (low), mapped to the
+PTX `prmt` instruction in its default mode. Each of the four low nibbles of `sel` picks
+the byte for the matching result position: bits 0-2 index one of the eight input bytes,
+and bit 3 replicates the sign (most significant bit) of that byte over all 8 bits
+instead of copying it.
+
+Unlike `byte_perm`, which ignores bit 3, this exposes the sign-replication
+feature, which is useful for sign-extending packed 8-bit values.
+"""
+@device_function function prmt(x::Union{Int32, UInt32, Int16, UInt16, Int8, UInt8},
+                               y::Union{Int32, UInt32, Int16, UInt16, Int8, UInt8},
+                               sel::Union{Int32, UInt32, Int16, UInt16, Int8, UInt8})
+    # Reinterpret the input values instead of letting `ccall` convert them with a range check
+    x %= UInt32
+    y %= UInt32
+    sel %= UInt32
+    ccall("llvm.nvvm.prmt", llvmcall, UInt32, (UInt32, UInt32, UInt32), x, y, sel)
 end
 
 """
