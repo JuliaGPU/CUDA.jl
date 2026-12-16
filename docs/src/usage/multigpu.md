@@ -114,3 +114,38 @@ using Test
 c = Array(d_c)
 @test a+b ≈ c
 ```
+
+
+### Example: splitting a matrix-vector product
+
+Instead of using unified memory, you can also give each device its own part of the data.
+For example, to compute `W * x`, split `W` into blocks of columns and `x` into the
+corresponding segments. Each task then computes a partial product on its own device, and
+the partial results are added up on the CPU:
+
+```julia
+using CUDA, Test
+
+n, m = 4096, 3 * 4096
+W = rand(Float32, n, m)
+x = rand(Float32, m)
+
+gpus = collect(devices())
+blocks = [((i-1)*m÷length(gpus)+1):(i*m÷length(gpus)) for i in 1:length(gpus)]
+
+partials = Vector{Vector{Float32}}(undef, length(gpus))
+@sync for (i, dev) in enumerate(gpus)
+    @async begin
+        device!(dev)
+        d_W = CuArray(view(W, :, blocks[i]))
+        d_x = CuArray(view(x, blocks[i]))
+        partials[i] = Array(d_W * d_x)
+    end
+end
+
+@test sum(partials) ≈ W * x
+```
+
+Each task uses its own stream, so work on different devices can overlap. `Array` waits for
+the partial product before copying it to the CPU, and `@sync` waits for all tasks, so there
+is no need to call `synchronize()`.
