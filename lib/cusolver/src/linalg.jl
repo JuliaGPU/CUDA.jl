@@ -259,7 +259,13 @@ using LinearAlgebra: Factorization, AbstractQ, QRCompactWY, QRCompactWYQ, QRPack
 
 ## QR
 
-LinearAlgebra.qr!(A::CuMatrix{T}) where T = QR(geqrf!(A::CuMatrix{T})...)
+LinearAlgebra.qr!(A::CuMatrix{T}) where {T<:CublasFloat} = QR(geqrf!(A)...)
+
+# promote to an eltype cuSOLVER supports while making the copy, rather than to the
+# (often Float64) eltype LinearAlgebra would pick
+LinearAlgebra.qr(A::StridedCuMatrix) = qr!(copy_cublasfloat(A))
+LinearAlgebra.qr(A::StridedCuMatrix, pivot::Union{NoPivot,ColumnNorm}; kwargs...) =
+    qr!(copy_cublasfloat(A), pivot; kwargs...)
 
 # conversions
 CUDACore.CuMatrix(F::Union{QR,QRCompactWY}) = CuArray(AbstractArray(F))
@@ -521,11 +527,15 @@ function _check_lu_success(info, allowsingular)
 end
 
 function LinearAlgebra.lu!(A::StridedCuMatrix{T}, ::RowMaximum;
-                           check::Bool=true, allowsingular::Bool=false) where {T}
+                           check::Bool=true, allowsingular::Bool=false) where {T<:CublasFloat}
     lpt = getrf!(A)
     check && _check_lu_success(lpt[3], allowsingular)
     return LU(lpt[1], lpt[2], Int(lpt[3]))
 end
+
+LinearAlgebra.lu(A::StridedCuMatrix, pivot::Union{RowMaximum,NoPivot,RowNonZero}=RowMaximum();
+                 kwargs...) =
+    lu!(copy_cublasfloat(A), pivot; kwargs...)
 
 # GPU-compatible accessors of the LU decomposition properties
 function Base.getproperty(F::LU{T,<:StridedCuMatrix}, d::Symbol) where T
@@ -557,8 +567,12 @@ end
 
 ## cholesky
 
-LinearAlgebra.cholcopy(A::LinearAlgebra.RealHermSymComplexHerm{<:Any,<:CuArray}) =
-    copyto!(similar(A, LinearAlgebra.choltype(A)), A)
+# convert the whole parent: GPUArrays' `copytrito!`, which LinearAlgebra uses, can't convert
+LinearAlgebra.cholcopy(A::StridedCuMatrix) = copy_cublasfloat(A)
+LinearAlgebra.cholcopy(A::Hermitian{<:Any,<:StridedCuMatrix}) =
+    Hermitian(copy_cublasfloat(parent(A)), Symbol(A.uplo))
+LinearAlgebra.cholcopy(A::Symmetric{<:Real,<:StridedCuMatrix}) =
+    Symmetric(copy_cublasfloat(parent(A)), Symbol(A.uplo))
 
 ## inv
 

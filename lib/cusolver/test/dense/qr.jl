@@ -203,3 +203,14 @@ end
     ldiv!(qr(CuArray(ComplexF32[0; im;;])), d_b)
     @test collect(d_b) ≈ [0, 0]
 end
+
+@testset "qr promotion from elty = $elty" for elty in [Float16, ComplexF16, Int32, Int64, Complex{Int32}, Complex{Int64}]
+    A = elty <: Complex ? elty.(complex.(rand(-4:4, m, n), rand(-4:4, m, n))) :
+                          elty.(rand(-4:4, m, n))
+    d_A = CuArray(A)
+    d_Af = promote_type(Float32, elty).(d_A)
+    d_F = qr(d_A)
+    @test eltype(d_F) == eltype(d_Af)
+    @test d_F.factors == qr(d_Af).factors
+    @test collect(d_F.Q * d_F.R) ≈ A
+end

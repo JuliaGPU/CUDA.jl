@@ -39,6 +39,12 @@ deprecated (see *Deprecations* below).
   The default tolerance of the Jacobi wrappers is now `2*sqrt(max(m, n))*eps(real(T))`;
   the old tolerance, `eps(real(T))`, was often unreachable for matrices with zero
   singular values, making them several times slower. Pass `tol=eps(real(T))` for it.
+- `qr`, `lu` and `cholesky` of a `CuMatrix` with an element type cuSOLVER doesn't support
+  convert it to `Float32` or `ComplexF32` (or a wider type it promotes to), like `\` and
+  `svd` already did. `Float16` and `ComplexF16` matrices can now be factorized, and
+  integer matrices are factorized in `Float32` instead of `Float64`; convert them first
+  for the old behavior. As in LinearAlgebra, `cholesky` of a `Float16` matrix returns a
+  `Float16` factorization.
 - With CUDA 13.4 or later, `CUDA.@metrics` locks the GPU's clocks to their base frequency
   and flushes caches before every replay pass, like Nsight Compute, so results are
   repeatable but differ from before. The `clock_control` and `cache_control` keywords
