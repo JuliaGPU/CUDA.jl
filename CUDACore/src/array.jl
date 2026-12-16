@@ -779,7 +779,7 @@ end
 function Base.unsafe_copyto!(dest::DenseCuArray{T}, doffs,
                              src::DenseCuArray{T}, soffs, n) where T
   if device(src) == device(dest) ||
-     maybe_enable_peer_access(device(src), device(dest)) == 1
+     maybe_enable_peer_access(device(src), device(dest))
     # use direct device-to-device copy
     context!(context(src)) do
       device_copyto!(dest, doffs, src, soffs, n)

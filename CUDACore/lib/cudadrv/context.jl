@@ -436,43 +436,26 @@ enable_peer_access(peer::CuContext, flags=0) =
 
 disable_peer_access(peer::CuContext) = cuCtxDisablePeerAccess(peer)
 
-# matrix of set-up peer accesses:
-# - -1: unsupported
-# -  0: not set-up yet
-# -  1: supported
-const peer_access = Ref{Matrix{Int}}()
+# Peer access is directional. Only enable it once, even if several tasks first use
+# the same pair concurrently.
 function maybe_enable_peer_access(src::CuDevice, dst::CuDevice)
-    global peer_access
-
-    src_idx = deviceid(src)+1
-    dst_idx = deviceid(dst)+1
-
-    if !isassigned(peer_access)
-        peer_access[] = Base.zeros(Int8, ndevices(), ndevices())
-    end
-
-    # we need to take care only to enable P2P access when it is supported,
-    # as well as not to call this function multiple times, to avoid errors.
-    if peer_access[][src_idx, dst_idx] == 0
-        if can_access_peer(src, dst)
-            device!(src) do
-                try
-                    enable_peer_access(context(dst))
-                    peer_access[][src_idx, dst_idx] = 1
-                catch err
-                    if err.code == CUDACore.CUDA_ERROR_PEER_ACCESS_ALREADY_ENABLED
-                        @warn "Peer-to-peer access between $src and $dst was unexpectedly already enabled"
-                        CUDACore.peer_access[][src_idx, dst_idx] = 1
-                    else
-                        @warn "Enabling peer-to-peer access between $src and $dst failed; please file an issue." exception=(err,catch_backtrace())
-                        CUDACore.peer_access[][src_idx, dst_idx] = -1
-                    end
+    index = deviceid(src) * ndevices() + deviceid(dst) + 1
+    @memoize index=index begin
+        can_access_peer(src, dst) && device!(src) do
+            try
+                enable_peer_access(context(dst))
+                true
+            catch err
+                err isa CuError || rethrow()
+                if err.code == CUDA_ERROR_PEER_ACCESS_ALREADY_ENABLED
+                    true
+                elseif err.code == CUDA_ERROR_PEER_ACCESS_UNSUPPORTED
+                    false
+                else
+                    @warn "Enabling peer-to-peer access between $src and $dst failed" exception=(err, catch_backtrace())
+                    false
                 end
             end
-        else
-            peer_access[][src_idx, dst_idx] = -1
         end
-    end
-
-    return peer_access[][src_idx, dst_idx]
+    end::Bool
 end
