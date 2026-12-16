@@ -188,6 +188,9 @@ deprecated (see *Deprecations* below).
   `synchronize` and `unsafe_wrap` are fixed.
 - Graph capture rejects views and reinterpretations of arrays from `GPUArrays.@cached`,
   as it already did for the cached arrays themselves.
+- `CuDeviceArray`, `CuStaticSharedArray` and `CuDynamicSharedArray` accept dimensions of
+  unsigned integer types, so e.g. `KA.@localmem T 0x1` no longer fails to compile
+  ([#2846](https://github.com/JuliaGPU/CUDA.jl/issues/2846)).
 
 *Minor changes*:
 

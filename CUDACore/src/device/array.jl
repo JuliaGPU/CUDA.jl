@@ -8,12 +8,17 @@ export CuDeviceArray, CuDeviceVector, CuDeviceMatrix, ldg
 """
     CuDeviceArray{T,N,A}(ptr, dims, [maxsize])
 
-Construct an `N`-dimensional dense CUDA device array with element type `T` wrapping a
-pointer, where `N` is determined from the length of `dims` and `T` is determined from the
-type of `ptr`. `dims` may be a single scalar, or a tuple of integers corresponding to the
-lengths in each dimension). If the rank `N` is supplied explicitly as in `Array{T,N}(dims)`,
-then it must match the length of `dims`. The same applies to the element type `T`, which
-should match the type of the pointer `ptr`.
+Construct an `N`-dimensional dense CUDA device array with element type `T` in address space
+`A`, wrapping the pointer `ptr::LLVMPtr{T,A}`. `dims` is a tuple of `N` integers with the
+length of each dimension. This is a low-level constructor: device arrays are normally
+obtained by passing a `CuArray` to a kernel, or from `CuStaticSharedArray` and
+`CuDynamicSharedArray`.
+
+For an array of isbits unions, `maxsize` is the number of bytes from `ptr` to the type tag
+bytes that select each element's type. It defaults to the size of the data,
+`prod(dims) * Base.aligned_sizeof(T)`, which is right for an array that covers all of its
+memory. Pass it when `ptr` or `dims` differ from those of the memory's allocation, as for a
+view or a reshape.
 
 Element accesses assume that `ptr` is aligned to the alignment of `T`. In global memory
 (`A == AS.Global`), it should also be aligned to the largest power of two, up to 16 bytes,
@@ -22,9 +27,6 @@ and to 16 bytes for `NTuple{4,Float32}`, unless `T` is a union or has size zero.
 Constructing a device array from a less-aligned pointer results in undefined behavior.
 """
 CuDeviceArray
-
-# NOTE: we can't support the typical `tuple or series of integer` style construction,
-#       because we're currently requiring a trailing pointer argument.
 
 struct CuDeviceArray{T,N,A} <: DenseArray{T,N}
     ptr::LLVMPtr{T,A}
@@ -36,10 +38,17 @@ struct CuDeviceArray{T,N,A} <: DenseArray{T,N}
     len::Int
 
     # inner constructors, fully parameterized, exact types (ie. Int not <:Integer)
-    CuDeviceArray{T,N,A}(ptr::LLVMPtr{T,A}, dims::Tuple,
+    CuDeviceArray{T,N,A}(ptr::LLVMPtr{T,A}, dims::Dims{N},
                          maxsize::Int=prod(dims)*aligned_sizeof(T)) where {T,A,N} =
         new(ptr, maxsize, dims, prod(dims))
 end
+
+# outer constructors, converting other integer types
+CuDeviceArray{T,N,A}(ptr::LLVMPtr{T,A}, dims::NTuple{N,Integer}) where {T,A,N} =
+    CuDeviceArray{T,N,A}(ptr, map(Int, dims))
+CuDeviceArray{T,N,A}(ptr::LLVMPtr{T,A}, dims::NTuple{N,Integer},
+                     maxsize::Integer) where {T,A,N} =
+    CuDeviceArray{T,N,A}(ptr, map(Int, dims), Int(maxsize))
 
 const CuDeviceVector = CuDeviceArray{T,1,A} where {T,A}
 const CuDeviceMatrix = CuDeviceArray{T,2,A} where {T,A}
