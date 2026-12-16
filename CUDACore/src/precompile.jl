@@ -41,6 +41,10 @@ if :NVPTX in LLVM.backends() && CUDA_Compiler.is_available()
                 # through the same cache path used by kernel launches.
                 precompile(job)
                 Base.@lock cufunction_lock compile_or_lookup(job)
+
+                # reflection compiles with stages of its own, which launches don't run
+                GPUCompiler.code_llvm(devnull, job)
+                GPUCompiler.code_native(devnull, job)
             end
         end
     end
