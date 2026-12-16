@@ -1423,6 +1423,9 @@ end
     end
 
     # the copy is freed when the launch fails
+    # (allocating releases resources that finalizers retired, which would count as frees)
+    GC.gc(true)
+    CUDA.reclaim()
     stats = copy(CUDACore.alloc_stats)
     @test_throws "exceeds device limit" begin
         @cuda threads=4096 kernel_param_budget=4096 select(out, x, idx)
