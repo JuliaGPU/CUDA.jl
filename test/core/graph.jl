@@ -492,6 +492,10 @@ end
     # (compiled beforehand, as loading code waits for the GPU)
     @cuda gate_kernel(gate_ptr, gate_timeout())
     synchronize()
+    # (the loader releases retired resources before waiting, and under compute-sanitizer,
+    #  destroying a stream that earlier tests left behind waits for the gate kernel)
+    GC.gc(true)
+    CUDA.reclaim()
     GC.@preserve gpu_gate begin
         gate[1] = 0
         busy = CuStream()
