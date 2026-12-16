@@ -267,27 +267,43 @@ CUDACore.CuArray(F::Union{QR,QRCompactWY}) = CuMatrix(F)
 CUDACore.CuMatrix(F::QRPivoted) = CuArray(AbstractArray(F))
 CUDACore.CuArray(F::QRPivoted) = CuMatrix(F)
 
-function LinearAlgebra.ldiv!(_qr::QR, b::CuVector)
-    m,n = size(_qr)
-    _x = UpperTriangular(_qr.R[1:min(m,n), 1:n]) \ ((_qr.Q' * b)[1:n])
-    b[1:n] .= _x
-    unsafe_free!(_x)
-    return b[1:n]
+# like LinearAlgebra, `B` has `max(m, n)` rows: the right-hand side in the first `m`,
+# and the solution in the first `n` on return
+function LinearAlgebra.ldiv!(F::QR{T,<:CuMatrix,<:CuVector}, B::CuMatrix{T}) where {T<:BlasFloat}
+    m, n = size(F)
+    size(B, 1) == max(m, n) ||
+        throw(DimensionMismatch("right-hand side has $(size(B, 1)) rows, but should have $(max(m, n))"))
+    ormqr!('L', 'C', F.factors, F.τ, view(B, 1:m, :))
+    if m >= n
+        # least-squares solution
+        cuBLAS.trsm!('L', 'U', 'N', 'N', one(T), view(F.factors, 1:n, 1:n), view(B, 1:n, :))
+    else
+        # minimum-norm solution, assuming full row rank: with the QR of R', Z T,
+        # A = Q T' Z', so x = Z [T' \ Q'b; 0]
+        Rt, τ = geqrf!(copy(F.R'))
+        cuBLAS.trsm!('L', 'U', 'C', 'N', one(T), view(Rt, 1:m, 1:m), view(B, 1:m, :))
+        B[m+1:n, :] .= zero(T)
+        ormqr!('L', 'N', Rt, τ, B)
+        unsafe_free!(Rt)
+        unsafe_free!(τ)
+    end
+    return B
 end
-
-function LinearAlgebra.ldiv!(_qr::QR, B::CuMatrix)
-    m,n = size(_qr)
-    _x = UpperTriangular(_qr.R[1:min(m,n), 1:n]) \ ((_qr.Q' * B)[1:n, 1:size(B, 2)])
-    B[1:n, 1:size(B, 2)] .= _x
-    unsafe_free!(_x)
-    return B[1:n, 1:size(B, 2)]
+function LinearAlgebra.ldiv!(F::QR{T,<:CuMatrix,<:CuVector}, b::CuVector{T}) where {T<:BlasFloat}
+    ldiv!(F, reshape(b, length(b), 1))
+    return b
 end
-
-function LinearAlgebra.ldiv!(x::CuArray, _qr::QR, b::CuArray)
-    _x = ldiv!(_qr, b)
-    copyto!(x, _x)
-    unsafe_free!(_x)
-    return x
+# other element types (e.g. a real factorization and a complex right-hand side, or the host
+# `τ` of a factorization converted by `F \ b`): solve in the promoted element type
+function LinearAlgebra.ldiv!(F::QR{<:Any,<:CuMatrix}, B::CuVecOrMat)
+    T = promote_type(eltype(F), eltype(B))
+    T <: BlasFloat || throw(ArgumentError("cannot solve with a QR factorization of element type $(eltype(F)) and a right-hand side of $(eltype(B))"))
+    B′ = reshape(B, size(B, 1), size(B, 2))
+    X = ldiv!(QR(CuMatrix{T}(F.factors), CuVector{T}(F.τ)), CuMatrix{T}(B′))
+    n = size(F, 2)
+    view(B′, 1:n, :) .= view(X, 1:n, :)
+    unsafe_free!(X)
+    return B
 end
 
 # AbstractQ's `size` is the size of the full matrix,

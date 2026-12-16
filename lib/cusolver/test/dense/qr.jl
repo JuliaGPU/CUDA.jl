@@ -146,3 +146,60 @@ end
         Y
     end
 end
+
+# underdetermined systems have a minimum-norm solution, the one `A \ b` computes
+@testset "wide ldiv elty = $elty" for elty in [Float32, Float64, ComplexF32, ComplexF64]
+    A   = rand(elty, n, m)
+    b   = rand(elty, n)
+    B   = rand(elty, n, l)
+    d_F = qr(CuArray(A))
+    @test collect(d_F \ CuArray(b)) ≈ A \ b
+    @test collect(d_F \ CuArray(B)) ≈ A \ B
+
+    # `ldiv!` takes a right-hand side with as many rows as the solution
+    d_b = CuArray([b; rand(elty, m-n)])
+    @test ldiv!(d_F, d_b) === d_b
+    @test collect(d_b) ≈ A \ b
+    @test_throws DimensionMismatch ldiv!(d_F, CuArray(b))
+
+    d_x = CUDACore.zeros(elty, m)
+    ldiv!(d_x, d_F, CuArray(b))
+    @test collect(d_x) ≈ A \ b
+    d_X = CUDACore.zeros(elty, m, l)
+    ldiv!(d_X, d_F, CuArray(B))
+    @test collect(d_X) ≈ A \ B
+end
+
+@testset "tall ldiv! elty = $elty" for elty in [Float32, Float64, ComplexF32, ComplexF64]
+    # like LinearAlgebra, the solution overwrites the first rows of the right-hand side
+    A   = rand(elty, m, n)
+    b   = rand(elty, m)
+    d_b = CuArray(b)
+    @test ldiv!(qr(CuArray(A)), d_b) === d_b
+    @test collect(d_b[1:n]) ≈ A \ b
+end
+
+@testset "mixed eltype ldiv" begin
+    for (m′, n′) in ((m, n), (n, n), (n, m))
+        A   = rand(Float32, m′, n′)
+        b   = rand(ComplexF32, m′)
+        d_F = qr(CuArray(A))
+        @test collect(d_F \ CuArray(b)) ≈ A \ b
+        d_x = CUDACore.zeros(ComplexF32, n′)
+        ldiv!(d_x, d_F, CuArray(b))
+        @test collect(d_x) ≈ A \ b
+        d_x = CUDACore.zeros(Float32, n′)
+        ldiv!(d_x, d_F, CuArray(Float64.(real(b))))
+        @test collect(d_x) ≈ A \ real(b)
+    end
+
+    # solved in the promoted type, not in the right-hand side's
+    d_b = CuArray(Float32[1f30])
+    ldiv!(qr(CuArray([1e40;;])), d_b)
+    @test collect(d_b) ≈ [1f-10]
+
+    # only the solution is copied back, which can be real when the rest is not
+    d_b = CuArray(Float32[1, 0])
+    ldiv!(qr(CuArray(ComplexF32[0; im;;])), d_b)
+    @test collect(d_b) ≈ [0, 0]
+end
