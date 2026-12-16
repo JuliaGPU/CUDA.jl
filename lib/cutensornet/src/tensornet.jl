@@ -36,9 +36,9 @@ end
 
 
 # cuTensorNet's decompositions can require host scratch memory in addition to the device
-# workspace (cuSOLVER's gesvd does since CUDA 13.4 Update 1), and fail with an internal error
-# when it is not provided. Unlike the deprecated `cutensornetWorkspaceGetSize`, this query
-# includes the slack for cuTensorNet aligning the buffer to 256 bytes, which a `Vector` isn't.
+# workspace (cuSOLVER's gesvd does since CUDA 13.4 Update 1), and fail when it is not
+# provided. Unlike the deprecated `cutensornetWorkspaceGetSize`, this query includes the
+# slack for cuTensorNet aligning the buffer to 256 bytes, which a `Vector` isn't.
 function with_host_workspace(f, workspace_desc, workspace_preference)
     size = Ref{Int64}(0)
     cutensornetWorkspaceGetMemorySize(handle(), workspace_desc, workspace_preference,

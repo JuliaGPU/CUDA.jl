@@ -340,21 +340,19 @@ end
 """
     finalize_mps!(state::CuNetworkState, extents::Vector{<:Vector{<:Integer}};
                   boundary_condition=CUTENSORNET_BOUNDARY_CONDITION_OPEN,
-                  svd_algorithm=CUTENSORNET_TENSOR_SVD_ALGO_GESVDJ) -> state
+                  svd_algorithm=CUTENSORNET_TENSOR_SVD_ALGO_GESVD) -> state
 
 Have [`compute!`](@ref) compute the state as a matrix product state, with tensors of at most
 the given extents, laid out as for [`initialize_mps!`](@ref). The SVD used to truncate it
-can be configured with [`configure!`](@ref) and `CUTENSORNET_STATE_CONFIG_MPS_SVD_*`; the
-algorithm defaults to Jacobi (`gesvdj`), as NVIDIA's default fails for some states.
+can be configured with [`configure!`](@ref) and `CUTENSORNET_STATE_CONFIG_MPS_SVD_*`, and its
+algorithm with `svd_algorithm`.
 
 Wraps `cutensornetStateFinalizeMPS`.
 """
-function finalize_mps!(state::CuNetworkState, extents::Vector{<:Vector{<:Integer}}; boundary_condition::cutensornetBoundaryCondition_t=CUTENSORNET_BOUNDARY_CONDITION_OPEN, svd_algorithm::cutensornetTensorSVDAlgo_t=CUTENSORNET_TENSOR_SVD_ALGO_GESVDJ)
+function finalize_mps!(state::CuNetworkState, extents::Vector{<:Vector{<:Integer}}; boundary_condition::cutensornetBoundaryCondition_t=CUTENSORNET_BOUNDARY_CONDITION_OPEN, svd_algorithm::cutensornetTensorSVDAlgo_t=CUTENSORNET_TENSOR_SVD_ALGO_GESVD)
     length(extents) == length(state.extents) || throw(DimensionMismatch("need extents for each state mode."))
     state.mps_extents = [collect(Int64, e) for e in extents]
     cutensornetStateFinalizeMPS(handle(), state, boundary_condition, state.mps_extents, C_NULL)
-    # the library's default SVD algorithm, gesvd, fails with an internal error when
-    # computing the MPS, even with the host workspace it asks for attached.
     configure!(state, CUTENSORNET_STATE_CONFIG_MPS_SVD_ALGO, svd_algorithm)
     return state
 end
