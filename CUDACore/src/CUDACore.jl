@@ -1,6 +1,10 @@
 module CUDACore
 
-include("utils/public.jl")
+# names marked `@public`, for the Julia 1.10 path of the CUDA.jl package
+const PUBLIC_NAMES = Symbol[]
+
+using GPUToolbox: @public
+export @public
 
 using GPUCompiler
 using GPUCompiler: InvalidIRError, KernelError
@@ -13,6 +17,9 @@ using GPUArrays: allowscalar, @allowscalar
 using GPUToolbox
 using GPUToolbox: parse_launch_macro, partition_kwargs
 @public i32
+
+using NVML: NVML, is_tegra
+import NVML: name, uuid
 
 using LLVM, LLVM.IR, LLVM.Build
 using LLVM.Interop

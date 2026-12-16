@@ -17,7 +17,7 @@ are listed as subsections of the minor release they belong to.
 
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
 CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28,
-GPUArrays 12.3 and GPUCompiler 2.29.
+GPUArrays 12.3, GPUCompiler 2.29 and GPUToolbox 3.10.
 
 The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
 cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
@@ -193,6 +193,8 @@ deprecated (see *Deprecations* below).
   has a device stack trace at debug level 2. Running out of the device heap is reported
   as an `OutOfMemoryError`.
 - `CUBLASError` uses cuBLAS's own status names and descriptions.
+- NVML.jl can now be used independently of CUDACore. Both packages share the
+  `name` and `uuid` functions, so existing calls work with either kind of device.
 
 *Deprecations*:
 

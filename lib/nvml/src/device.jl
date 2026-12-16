@@ -92,7 +92,8 @@ Base.IteratorSize(::DeviceIterator) = Base.HasLength()
 The product name of the device, e.g. `"NVIDIA GeForce RTX 5080"`, or of the MIG compute
 instance. Wraps `nvmlDeviceGetName`.
 
-This is a method of `CUDACore.name`, so `name(dev)` works without the `NVML.` prefix.
+CUDACore extends this function with its methods for `CuDevice`, so with `using CUDA`,
+`name(dev)` works for both kinds of device without the `NVML.` prefix.
 """
 function name(dev::Device)
     buf = Vector{Cchar}(undef, NVML_DEVICE_NAME_V2_BUFFER_SIZE)
@@ -117,7 +118,8 @@ end
 The UUID of the device, or of the MIG compute instance. It matches `uuid(::CuDevice)` for
 the corresponding CUDA device. Wraps `nvmlDeviceGetUUID`.
 
-This is a method of `CUDACore.uuid`, so `uuid(dev)` works without the `NVML.` prefix.
+CUDACore extends this function with its methods for `CuDevice`, so with `using CUDA`,
+`uuid(dev)` works for both kinds of device without the `NVML.` prefix.
 """
 function uuid(dev::Device)
     buf = Vector{Cchar}(undef, NVML_DEVICE_UUID_V2_BUFFER_SIZE)

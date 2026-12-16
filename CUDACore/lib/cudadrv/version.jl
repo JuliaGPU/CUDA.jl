@@ -186,20 +186,6 @@ end
 
 ## helpers
 
-function is_tegra()
-    if !Sys.islinux()
-        return false
-    end
-    if isfile("/etc/nv_tegra_release")
-        return true
-    end
-    if isfile("/proc/device-tree/compatible") &&
-        contains(read("/proc/device-tree/compatible", String), "tegra")
-        return true
-    end
-    return false
-end
-
 """
     forward_compatible_driver()
 
