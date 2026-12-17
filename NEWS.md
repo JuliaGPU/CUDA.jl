@@ -17,7 +17,7 @@ are listed as subsections of the minor release they belong to.
 
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
 CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28,
-GPUArrays 12.3, GPUCompiler 2.30 and GPUToolbox 3.10.
+GPUArrays 12.3, GPUCompiler 2.31 and GPUToolbox 3.10.
 
 The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
 cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
@@ -103,6 +103,11 @@ deprecated (see *Deprecations* below).
   it is passed instead of copying it to every thread's stack first, when they only read
   that copy: a kernel indexing a 2 KiB tuple argument runs 250x faster (41.8 ms to
   164 µs on an RTX 5080).
+- Kernels that update a large struct by value in a loop keep it in registers instead of
+  local memory, and copies that do go through local memory move up to 16 bytes at a time
+  instead of one (NVPTX_LLVM_Backend_jll 23.1.2+5): updating a 256-byte struct 1,000 times
+  runs 7x faster (17.8 ms to 2.4 ms on an RTX 5080,
+  [#3706](https://github.com/JuliaGPU/CUDA.jl/pull/3706)).
 - `CUDA.@time` and `CUDA.@timed` report the kernels compiled and the synchronizations with
   the GPU, so tests can check that a warm call doesn't compile or wait.
 - `CUDA.@profile` reports how long every GPU was busy and idle, and
