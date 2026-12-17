@@ -81,6 +81,9 @@ deprecated (see *Deprecations* below).
   intrinsics (`rn`, `rz`, `rm` and `rp` suffixes) next to `add_*`, `mul_*`, `div_*` and
   `fma_*`. `Float32(x::Float64, r)` with `r` being `RoundToZero`, `RoundDown` or `RoundUp`
   compiles to a single conversion instruction on the device.
+- `CUDA.prmt` exposes PTX's `prmt` instruction. Unlike `byte_perm`, its selector can
+  replicate the sign of a byte, e.g. to sign-extend packed 8-bit values
+  ([#1424](https://github.com/JuliaGPU/CUDA.jl/issues/1424)).
 - cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
   `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
   ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a
