@@ -800,10 +800,21 @@ end
 
 ############################################################################################
 
+# whether the driver lets us lock the clocks, which it restricts like performance counters
+can_lock_clocks() = try
+    CUPTI.lock_clocks(() -> true)
+catch err
+    err isa CUPTI.CUPTIError && err.code == CUPTI.CUPTI_ERROR_INSUFFICIENT_PRIVILEGES ||
+        rethrow()
+    @warn "Cannot lock clocks, skipping tests" exception=err
+    false
+end
+
 if can_use_cupti() && uuid(device()) == parent_uuid(device()) &&
    CUPTI.clock_status() in (CUPTI.CUPTI_CLOCK_CONTROL_STATUS_UNLOCKED,
                             CUPTI.CUPTI_CLOCK_CONTROL_STATUS_BOOST_ENABLED,
-                            CUPTI.CUPTI_CLOCK_CONTROL_STATUS_BOOST_DISABLED)
+                            CUPTI.CUPTI_CLOCK_CONTROL_STATUS_BOOST_DISABLED) &&
+   can_lock_clocks()
 @testset "clock control" begin
     status = CUPTI.clock_status()
     locked = CUPTI.CUPTI_CLOCK_CONTROL_STATUS_LOCKED

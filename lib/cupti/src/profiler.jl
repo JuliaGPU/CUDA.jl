@@ -93,6 +93,14 @@ function acquire_clocks(ctx::CuContext, mode::CUpti_ClockControl_Mode)
         end
         res = unchecked_cuptiClockControlLock(ctx, mode)
         res == CUPTI_ERROR_NOT_SUPPORTED && return false
+        if res == CUPTI_ERROR_UNKNOWN && mode == CUPTI_CLOCK_CONTROL_MODE_BASE
+            # when the driver restricts profiling to administrators, CUPTI 13.5 fails to
+            # lock to the base frequency with an unknown error, while locking to the boost
+            # frequency reports the missing privileges. ask the latter what went wrong.
+            boost = unchecked_cuptiClockControlLock(ctx, CUPTI_CLOCK_CONTROL_MODE_BOOST)
+            boost == CUPTI_SUCCESS && unchecked_cuptiClockControlUnlock()
+            boost == CUPTI_ERROR_INSUFFICIENT_PRIVILEGES && (res = boost)
+        end
         res == CUPTI_SUCCESS || throw_api_error(res)
         clock_device[] = dev
         clock_users[] = 1
@@ -145,6 +153,10 @@ If the process crashes while `f` runs, the clocks stay locked, which `nvidia-smi
 CUPTI.cuptiClockControlLock(context(), CUPTI.CUPTI_CLOCK_CONTROL_MODE_BASE)
 CUPTI.cuptiClockControlUnlock()
 ```
+
+Locking the clocks needs the same privileges as collecting hardware metrics: when the NVIDIA
+driver restricts profiling to administrators, this throws a `CUPTIError` with code
+`CUPTI_ERROR_INSUFFICIENT_PRIVILEGES`.
 
 Wraps `cuptiClockControlLock`.
 """
