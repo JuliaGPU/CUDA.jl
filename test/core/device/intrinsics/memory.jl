@@ -37,6 +37,12 @@ n = 256
     # isbits union arrays
     @on_device CuStaticSharedArray(Union{Missing,Int}, 1)
     @on_device shmem=sizeof(Int)+1 CuDynamicSharedArray(Union{Missing,Int}, 1)
+
+    # non-Int dimensions
+    @on_device CuStaticSharedArray(Float32, 0x1)
+    @on_device CuStaticSharedArray(Float32, (Int32(1), 0x2))
+    @on_device shmem=sizeof(Float32) CuDynamicSharedArray(Float32, 0x1)
+    @on_device shmem=sizeof(Float32)*2 CuDynamicSharedArray(Float32, (Int32(1), 0x2))
 end
 
 

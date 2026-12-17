@@ -1,6 +1,6 @@
 @testset "constructors" begin
     T = Float32
-    for (I1,I2) in [(Int, Int), (Int32, Int32), (Int32, Int64)]
+    for (I1,I2) in [(Int, Int), (Int32, Int32), (Int32, Int64), (UInt8, UInt8), (UInt32, Int16)]
         a = I1(1)
         b = I2(2)
 
@@ -8,9 +8,14 @@
 
         CuDeviceArray{T,1,AS.Generic}(dp, (b,))
         @test_throws MethodError CuDeviceArray{T,1,AS.Generic}(dp, (a,b))
-        @test_throws MethodError CuDeviceArray{T,1,AS.Shared}(dp, (a,b))
+        @test_throws MethodError CuDeviceArray{T,2,AS.Shared}(dp, (a,b))
         @test_throws MethodError CuDeviceArray{T,2,AS.Generic}(dp, (b,))
-        CuDeviceArray{T,2,AS.Generic}(dp, (a,b))
+        A = CuDeviceArray{T,2,AS.Generic}(dp, (a,b))
+        @test size(A) === (1, 2)
+        @test length(A) === 2
+        A = CuDeviceArray{T,2,AS.Generic}(dp, (a,b), I1(64))
+        @test size(A) === (1, 2)
+        @test A.maxsize === 64
 
         # type aliases
         CuDeviceVector{T,AS.Generic}(dp, (b,))
