@@ -17,7 +17,7 @@ are listed as subsections of the minor release they belong to.
 
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
 CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28,
-GPUArrays 12.3, GPUCompiler 2.29 and GPUToolbox 3.10.
+GPUArrays 12.3, GPUCompiler 2.30 and GPUToolbox 3.10.
 
 The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
 cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
@@ -196,6 +196,13 @@ deprecated (see *Deprecations* below).
 - `CuDeviceArray`, `CuStaticSharedArray` and `CuDynamicSharedArray` accept dimensions of
   unsigned integer types, so e.g. `KA.@localmem T 0x1` no longer fails to compile
   ([#2846](https://github.com/JuliaGPU/CUDA.jl/issues/2846)).
+- Reflection (`CUDA.code_*`, the `@device_code_*` macros and `CUDA.return_type`) uses
+  the same compiler world as kernel launches, the one CUDA.jl was initialized in, so it
+  shows the code that launches run even when methods were added to the compiler later.
+  It no longer recompiles compiler code that packages loaded after CUDA.jl invalidate,
+  and `CUDA.code_llvm` and `CUDA.code_ptx` can print to `IO` types defined after loading
+  CUDA.jl. When working on the compiler with Revise, call
+  `GPUCompiler.unfreeze_compiler!()` for changes to apply to later compilations.
 
 *Minor changes*:
 
