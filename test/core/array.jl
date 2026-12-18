@@ -57,6 +57,24 @@ using ChainRulesCore: add!!, is_inplaceable_destination
     @test collect(CUDA.zeros(typ, 2, 2)) == zeros(typ, 2, 2)
     @test collect(CUDA.ones(typ, 2, 2)) == ones(typ, 2, 2)
   end
+
+  # converting the eltype of a device array
+  let a = rand(Float32, 4, 5), xs = CuArray(a)
+    for T in (Float64, Float16, ComplexF32, Union{Nothing,Float32})
+      @test CuArray{T}(xs) isa CuMatrix{T}
+      @test Array(CuArray{T}(xs)) == convert(Array{T}, a)
+      @test Array(convert(CuArray{T}, xs)) == convert(Array{T}, a)
+    end
+    @test Array(CuArray{Float64}(transpose(xs))) == Float64.(transpose(a))
+    @test Array(CuArray{Float64}(view(xs, 1:2:4, 2:3))) == Float64.(a[1:2:4, 2:3])
+    @test Array(CuVector{Int32}(CuArray(Float32[1, 2, 3]))) == Int32[1, 2, 3]
+    @test is_unified(CuArray{Float64}(cu(a; unified=true)))
+
+    # without staging through the host
+    big = CUDA.rand(Float32, 2^20)
+    CuArray{Float64}(big)
+    @test @allocated(CuArray{Float64}(big)) < sizeof(big)
+  end
 end
 
 mutable struct MyBadType
