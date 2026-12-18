@@ -90,7 +90,7 @@ end
 ## handles
 
 # Execution plans and dropout state travel with their cuDNN handle, so that only one task
-# uses them at a time (cuDNN does not guarantee that plans are thread-safe).
+# uses them at a time: the plan cache is a `Dict`, which is not safe to modify concurrently.
 struct PooledHandle
     handle::cudnnHandle_t
     plans::Dict{Any,Any}
