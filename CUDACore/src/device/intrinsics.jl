@@ -35,3 +35,6 @@ include("intrinsics/libcudadevrt_common.jl")
 include("intrinsics/libcudadevrt.jl")
 include("intrinsics/cooperative_groups.jl")
 include("intrinsics/dynamic_parallelism.jl")
+
+# functions from libraries of device code, e.g. LTO-IR or PTX
+include("intrinsics/libraries.jl")
