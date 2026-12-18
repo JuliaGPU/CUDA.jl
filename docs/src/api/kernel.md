@@ -138,6 +138,21 @@ shfl_xor_sync
 CUDACore.HostcallException
 ```
 
+
+## Device libraries
+
+Kernels can call functions from code that isn't written in Julia, such as LTO-IR, PTX or a
+fatbin, like `@ccall` calls functions from shared libraries on the host. This requires
+nvJitLink, which the CUDA toolkits from the JLLs provide.
+
+```@docs
+CUDACore.@devicecall
+CUDACore.DeviceLibrary
+CUDACore.device_code
+CUDACore.DeviceCode
+```
+
+
 ## Assertions
 
 ```@docs
