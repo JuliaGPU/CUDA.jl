@@ -89,26 +89,50 @@ end
 
 ## handles
 
-# Execution plans and dropout state are bound to their cuDNN handle.
+# Execution plans and dropout state travel with their cuDNN handle, so that only one task
+# uses them at a time: the plan cache is a `Dict`, which is not safe to modify concurrently.
 struct PooledHandle
     handle::cudnnHandle_t
     plans::Dict{Any,Any}
     dropout::DropoutCache
 end
 
+# The plan caches of destroyed handles, for the next handles created on the same context.
+# Reclaiming memory destroys idle handles, but plans don't hold workspace memory and can
+# take long to build (compiling kernels, or timing every engine when autotuning).
+# Plans run correctly with a handle other than the one they were built with, which
+# `cudnnBackendExecute` takes as an argument.
+const idle_plans = Dict{CuContext,Vector{Dict{Any,Any}}}()
+const idle_plans_lock = ReentrantLock()
+
+# (requires `idle_plans_lock`)
+forget_destroyed_contexts!() = filter!(((ctx, _),) -> CUDACore.isvalid(ctx), idle_plans)
+
+function take_plans!(ctx)
+    @lock idle_plans_lock begin
+        forget_destroyed_contexts!()
+        plans = get(idle_plans, ctx, nothing)
+        plans === nothing && return Dict{Any,Any}()
+        length(plans) == 1 && delete!(idle_plans, ctx)
+        pop!(plans)
+    end
+end
+
 function handle_ctor(ctx)
     context!(ctx) do
-        PooledHandle(cudnnCreate(), Dict{Any,Any}(), DropoutCache())
+        PooledHandle(cudnnCreate(), take_plans!(ctx), DropoutCache())
     end
 end
 function handle_dtor(ctx, pooled::PooledHandle)
     context!(ctx) do
-        for plan in values(pooled.plans)
-            plan isa Graph && unsafe_destroy!(plan)
-        end
-        empty!(pooled.plans)
         cudnnDestroy(pooled.handle)
     end
+    @lock idle_plans_lock begin
+        forget_destroyed_contexts!()
+        isempty(pooled.plans) ||
+            push!(get!(Vector{Dict{Any,Any}}, idle_plans, ctx), pooled.plans)
+    end
+    return
 end
 const idle_handles = HandleCache{CuContext,PooledHandle}(handle_ctor, handle_dtor)
 

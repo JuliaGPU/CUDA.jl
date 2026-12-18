@@ -64,12 +64,15 @@ end
 function execute!(g::Graph, bindings::AbstractDict)
     g.plan === nothing && throw(ArgumentError("cuDNN graph must be built before execute!"))
     uids, pointers, roots = bind(g.variant_tensors, bindings)
+    # (taken before allocating the workspace, which may reclaim memory and so pass the
+    #  task's plans on to another handle, as with `cached_graph`)
+    h = handle()
     with_workspace(g.workspace_size) do workspace
         ws = sizeof(workspace) == 0 ? C_NULL : pointer(workspace)
         vp = variant_pack(; uids, pointers, workspace=ws)
         try
-            GC.@preserve g roots vp begin
-                cudnnBackendExecute(handle(), g.plan.ptr, vp.ptr)
+            GC.@preserve g h roots vp begin
+                cudnnBackendExecute(h, g.plan.ptr, vp.ptr)
             end
         finally
             unsafe_destroy!(vp)

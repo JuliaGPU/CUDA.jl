@@ -267,7 +267,7 @@ function cudnnConvolutionAlgoPerfChoose(convDesc, tensorDesc, perfResults, n)
 end
 
 function cudnnFindConvolutionAlgorithmWorkspaceSize(x)
-    CUDACore.reclaim()
+    CUDACore.reclaim(CUDACore.RECLAIM_GC)
     gpufree = CUDACore.free_memory() + coalesce(CUDACore.cached_memory(), 0)
     return min(gpufree ÷ 10, sizeof(x) * 100)
 end
