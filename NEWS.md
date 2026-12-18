@@ -45,6 +45,9 @@ deprecated (see *Deprecations* below).
   integer matrices are factorized in `Float32` instead of `Float64`; convert them first
   for the old behavior. As in LinearAlgebra, `cholesky` of a `Float16` matrix returns a
   `Float16` factorization.
+- `A \ B` with a square `CuMatrix` `A` throws a `SingularException` when the LU
+  factorization finds an exactly zero pivot, like LinearAlgebra, instead of returning
+  `NaN` or `Inf` values.
 - With CUDA 13.4 or later, `CUDA.@metrics` locks the GPU's clocks to their base frequency
   and flushes caches before every replay pass, like Nsight Compute, so results are
   repeatable but differ from before. The `clock_control` and `cache_control` keywords

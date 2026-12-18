@@ -112,3 +112,11 @@ end
         end
     end
 end
+
+@testset "Singular square linear systems $elty" for elty in [Float32, Float64, ComplexF32, ComplexF64]
+    b = CuArray(elty[1, 2])
+    # an exact zero pivot, as on the CPU, throws rather than returning NaN or Inf
+    for A in (elty[1 0; 0 0], elty[1 2; 2 4], elty[0 1; 0 1])
+        @test_throws SingularException CuArray(A) \ b
+    end
+end

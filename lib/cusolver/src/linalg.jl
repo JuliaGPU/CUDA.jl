@@ -49,6 +49,7 @@ function Base.:\(_A::CuMatOrAdj, _B::CuOrAdj)
     elseif n == m
         # LU decomposition with partial pivoting
         F, p, info = getrf!(A)  # PA = LU
+        LinearAlgebra.checknonsingular(info)
         X = getrs!('N', F, p, B)
     else
         # QR decomposition
