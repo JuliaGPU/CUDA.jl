@@ -594,6 +594,7 @@ function LinearAlgebra.inv(A::StridedCuMatrix{T}) where T <: BlasFloat
     n = checksquare(A)
     F = copy(A)
     factors, ipiv, info = getrf!(F)
+    LinearAlgebra.checknonsingular(info)
     B = CuMatrix{T}(I, n, n)
     getrs!('N', factors, ipiv, B)
     return B
@@ -603,6 +604,7 @@ function LinearAlgebra.inv(A::Symmetric{T,<:StridedCuMatrix{T}}) where T <: Blas
     n = checksquare(A)
     F = copy(A.data)
     factors, ipiv, info = sytrf!(A.uplo, F)
+    check_sytrf_nonsingular(A.uplo, factors, ipiv)
     ipiv = CuVector{Int64}(ipiv)
     B = CuMatrix{T}(I, n, n)
     sytrs!(A.uplo, factors, ipiv, B)
