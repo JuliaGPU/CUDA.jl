@@ -655,6 +655,7 @@ mutable struct HostcallServer
     const stop::Threads.Atomic{Bool}
     const stopped::Threads.Atomic{Bool}
     const thread::Threads.Atomic{Int}   # Julia's thread id of the server thread
+    const tid::Base.RefValue{NTuple{32, UInt8}}  # uv_thread_t, joined when stopping
 end
 
 const hostcall_server = Ref{Union{Nothing,HostcallServer}}(nothing)
@@ -795,7 +796,7 @@ function hostcall_server_start()
         srv = HostcallServer(mutex, cond, Threads.Atomic{Bool}(false),
                              Threads.Atomic{Bool}(false), Threads.Atomic{Int}(0),
                              Threads.Atomic{Bool}(false), Threads.Atomic{Bool}(false),
-                             Threads.Atomic{Int}(0))
+                             Threads.Atomic{Int}(0), Ref(ntuple(i -> 0x0, 32)))
 
         # compile what the server runs here: the server thread shouldn't have to
         precompile(hostcall_server_main, (HostcallServer,))
@@ -813,14 +814,13 @@ function hostcall_server_start()
 
         # the thread is adopted by Julia when it first calls into the @cfunction
         hostcall_server[] = srv
-        tid = Ref{NTuple{32, UInt8}}(ntuple(i -> 0x0, 32))
+        tid = srv.tid
         cb = @cfunction(hostcall_server_entry, Cvoid, (Ptr{Cvoid},))
         err = @ccall uv_thread_create(tid::Ptr{Cvoid}, cb::Ptr{Cvoid}, C_NULL::Ptr{Cvoid})::Cint
         if err != 0
             hostcall_server[] = nothing
             Base.uv_error("uv_thread_create", err)
         end
-        @ccall uv_thread_detach(tid::Ptr{Cvoid})::Cint
         while srv.thread[] == 0
             yield()
         end
@@ -840,6 +840,10 @@ function hostcall_server_stop()
     while !srv.stopped[] && time() - t0 < 1
         Libc.systemsleep(0.001)
     end
+    # wait for the thread to be gone, not only out of its loop. on Windows, a thread that is
+    # still exiting when Julia suspends all threads at exit is suspended in DllMain, holding
+    # the loader lock, and ExitProcess then waits for that lock forever.
+    srv.stopped[] && @gcsafe_ccall uv_thread_join(srv.tid::Ptr{Cvoid})::Cint
     return
 end
 
