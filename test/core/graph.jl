@@ -333,6 +333,7 @@ end
     @test !is_capturing(s)
     instantiate(graph)()
     @test Array(a) == fill(2f0, 4)
+    expected = 2f0
 
     if CUDA.driver_version() >= v"12.3"
         graph = CuGraph()
@@ -341,7 +342,8 @@ end
             a .+= 1
         end
         instantiate(graph)()
-        @test Array(a) == fill(3f0, 4)
+        expected += 1
+        @test Array(a) == fill(expected, 4)
     end
 
     # the task's stream is restored when capturing fails
@@ -385,7 +387,7 @@ end
     wait(explicit)
     graph = capture(() -> a .+= 1; stream=s)
     instantiate(graph)()
-    @test Array(a) == fill(4f0, 4)
+    @test Array(a) == fill(expected + 1, 4)
 
     # other tasks can use memory that was last used on the stream before capturing on it
     for (use, expected) in ((x -> Array(x), 1f0), (x -> Array(x .+ 1), 2f0))
