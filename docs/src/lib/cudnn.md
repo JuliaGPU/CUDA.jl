@@ -30,7 +30,9 @@ plan. `deterministic`, `math_mode`, and `max_workspace` constrain plan selection
 instead times every plan that satisfies the constraints on the given bindings, overwriting
 the outputs, and keeps the fastest.
 
-`cached_graph` caches plans and unsupported configurations per cuDNN handle.
+`cached_graph` caches plans and unsupported configurations per cuDNN handle. When a handle
+is destroyed, e.g. by `CUDA.reclaim()`, a handle created later on the same context reuses
+its cache.
 `graph_unsupported` identifies errors suitable for an equivalent fallback.
 
 ## Operations

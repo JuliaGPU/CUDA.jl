@@ -187,6 +187,26 @@ let M=16, N=16
     end
 end
 
+# reclaiming memory destroys the idle handles, but not the plans cached with them (#3573)
+let
+    x = CuArray(Float32.(reshape(1:24, 4, 6, 1)))
+    b = CuArray(Float32.(reshape(24:-1:1, 4, 6, 1)))
+    y = CUDACore.zeros(Float32, 4, 6, 1)
+    function build()
+        graph = Graph()
+        ty = tensor!(graph, y; name="Y", output=true)
+        pointwise!(graph, :add, tensor!(graph, x; name="X"), tensor!(graph, b; name="B");
+                   y=ty)
+        build!(graph)
+    end
+    lookup() = cuDNN.cached_graph(build, (:reclaim_test, size(x)))
+    g = lookup()
+    CUDACore.reclaim()
+    @test lookup() === g
+    execute!(g, tensor(g, "X")=>x, tensor(g, "B")=>b, tensor(g, "Y")=>y)
+    @test Array(y) == fill(25f0, 4, 6, 1)
+end
+
 let W=8, H=7, C=3, N=2, K=5
     x = CuArray(reshape(Float16.(sin.(1:W*H*C*N)), W, H, C, N) ./ 32)
     w = CuArray(reshape(Float16.(cos.(1:3*2*C*K)), 3, 2, C, K) ./ 32)

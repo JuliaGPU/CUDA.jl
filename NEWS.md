@@ -182,6 +182,9 @@ deprecated (see *Deprecations* below).
   could hang in sandboxed containers
   ([#3592](https://github.com/JuliaGPU/CUDA.jl/issues/3592)).
 - `synchronize(ctx)` synchronizes `ctx` rather than the task's current context.
+- cuDNN handles created after `CUDA.reclaim()` reuse the execution plans of the handles it
+  destroyed. Every operation used to rebuild its plan afterwards, and convolutions re-ran
+  their autotuning ([#3573](https://github.com/JuliaGPU/CUDA.jl/issues/3573)).
 - Tasks that start using CUDA at the same time no longer fail with
   `ERROR_INVALID_CONTEXT` ([#3691](https://github.com/JuliaGPU/CUDA.jl/issues/3691)).
 - A failure of an earlier kernel is reported as such, instead of as a failure to load
