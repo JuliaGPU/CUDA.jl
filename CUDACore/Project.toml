@@ -34,6 +34,7 @@ ScopedValues = "7e506255-f358-4e82-b7e4-beb19740aa63"
 UnsafeAtomics = "013be700-e6cd-48c3-b4a1-df204f14c38f"
 
 [sources]
+GPUCompiler = {url = "https://github.com/JuliaGPU/GPUCompiler.jl", rev = "tb/devicecall"}
 NVML = {path = "../lib/nvml"}
 
 [weakdeps]
