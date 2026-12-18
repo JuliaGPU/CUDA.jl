@@ -112,3 +112,18 @@ end
         end
     end
 end
+
+@testset "Singular square linear systems $elty" for elty in [Float32, Float64, ComplexF32, ComplexF64]
+    b = CuArray(elty[1, 2])
+    # an exact zero pivot, as on the CPU, throws rather than returning NaN or Inf
+    for A in (elty[1 0; 0 0], elty[1 2; 2 4], elty[0 1; 0 1])
+        @test_throws SingularException CuArray(A) \ b
+    end
+    if cuSOLVER.version() >= v"11"
+        for uplo in (:U, :L), A in (elty[1 2; 2 4], elty[0 0; 0 1], elty[1 0; 0 0])
+            @test_throws SingularException Symmetric(CuArray(A), uplo) \ b
+        end
+        # a 2×2 pivot block with zeros on its diagonal is not singular
+        @test Array(Symmetric(CuArray(elty[0 1; 1 0])) \ b) ≈ elty[2, 1]
+    end
+end

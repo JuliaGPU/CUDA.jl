@@ -11,6 +11,8 @@ n = 10
         dA⁻¹ = inv(dA)
         dI = dA * dA⁻¹
         @test Array(dI) ≈ I
+
+        @test_throws SingularException inv(CuArray(elty[1 2; 2 4]))
     end
 
     # inv(::Symmetric) goes through cuSOLVER's 64-bit generic sytrs, which requires
@@ -23,6 +25,10 @@ n = 10
             dA⁻¹ = inv(dA)
             dI = dA.data * dA⁻¹
             @test Array(dI) ≈ I
+
+            for uplo in (:U, :L)
+                @test_throws SingularException inv(Symmetric(CuArray(elty[1 2; 2 4]), uplo))
+            end
         end
     end
 end
