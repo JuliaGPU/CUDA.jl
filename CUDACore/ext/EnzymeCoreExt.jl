@@ -116,7 +116,7 @@ end
     return shadow
 end
 
-function EnzymeCore.EnzymeRules.forward(config, ofn::Const{Type{CT}},
+function EnzymeCore.EnzymeRules.forward(config, ofn::Const{<:Type{CT}},
         ::Type{RT}, uval::EnzymeCore.Annotation{UndefInitializer}, args...) where {CT <: CuArray, RT}
     primargs = map(arg -> arg.val, args)
     forward_return(config, () -> ofn.val(uval.val, primargs...),
@@ -124,7 +124,7 @@ function EnzymeCore.EnzymeRules.forward(config, ofn::Const{Type{CT}},
 end
 
 # an array wrapping existing memory has the array wrapping the shadow memory as its shadow
-function EnzymeCore.EnzymeRules.forward(config, ofn::Const{Type{CT}},
+function EnzymeCore.EnzymeRules.forward(config, ofn::Const{<:Type{CT}},
         ::Type{RT}, uval::EnzymeCore.Annotation{DR}, args...; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT}
     primargs = map(arg -> arg.val, args)
     forward_return(config, () -> ofn.val(uval.val, primargs...; kwargs...),
@@ -338,26 +338,26 @@ function EnzymeCore.EnzymeRules.reverse(config, ofn::EnzymeCore.Annotation{CUDAC
     return ntuple(_ -> nothing, Val(N))
 end
 
-function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{Type{CT}}, ::Type{RT}, uval::EnzymeCore.Annotation{UndefInitializer}, args...) where {CT <: CuArray, RT}
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{<:Type{CT}}, ::Type{RT}, uval::EnzymeCore.Annotation{UndefInitializer}, args...) where {CT <: CuArray, RT}
     primargs = map(arg -> arg.val, args)
     augmented_return(config, RT, () -> ofn.val(uval.val, primargs...)::CT,
                      i -> zeroed_shadow(CT, ofn.val, uval, primargs))
 end
 
-function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{Type{CT}}, ::Type{RT}, tape, A::EnzymeCore.Annotation{UndefInitializer}, args::Vararg{EnzymeCore.Annotation, N}) where {CT <: CuArray, RT, N}
+function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{RT}, tape, A::EnzymeCore.Annotation{UndefInitializer}, args::Vararg{EnzymeCore.Annotation, N}) where {CT <: CuArray, RT, N}
     ntuple(Val(N+1)) do i
           Base.@_inline_meta
           nothing
     end
 end
 
-function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{Type{CT}}, ::Type{RT}, uval::EnzymeCore.Annotation{DR}, args...; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT}
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{<:Type{CT}}, ::Type{RT}, uval::EnzymeCore.Annotation{DR}, args...; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT}
     primargs = map(arg -> arg.val, args)
     augmented_return(config, RT, () -> ofn.val(uval.val, primargs...; kwargs...),
                      i -> ofn.val(shadow_lane(config, uval, i), primargs...; kwargs...))
 end
 
-function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{Type{CT}}, ::Type{RT}, tape, A::EnzymeCore.Annotation{DR}, args::Vararg{EnzymeCore.Annotation, N}; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT, N}
+function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{RT}, tape, A::EnzymeCore.Annotation{DR}, args::Vararg{EnzymeCore.Annotation, N}; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT, N}
     ntuple(Val(N+1)) do i
           Base.@_inline_meta
           nothing
@@ -379,15 +379,15 @@ end
 
 zeroed_curef(::Type{CT}) where {CT <: CUDACore.CuRefValue} = zero_curef!(CT())
 
-function EnzymeCore.EnzymeRules.forward(config, ofn::Const{Type{CT}}, ::Type{RT}) where {CT <: CUDACore.CuRefValue, RT}
+function EnzymeCore.EnzymeRules.forward(config, ofn::Const{<:Type{CT}}, ::Type{RT}) where {CT <: CUDACore.CuRefValue, RT}
     forward_return(config, () -> ofn.val(), _ -> zeroed_curef(CT))
 end
 
-function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{Type{CT}}, ::Type{RT}) where {CT <: CUDACore.CuRefValue, RT}
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{<:Type{CT}}, ::Type{RT}) where {CT <: CUDACore.CuRefValue, RT}
     augmented_return(config, RT, () -> ofn.val(), _ -> zeroed_curef(CT))
 end
 
-function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{Type{CT}}, ::Type{RT}, tape) where {CT <: CUDACore.CuRefValue, RT}
+function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{RT}, tape) where {CT <: CUDACore.CuRefValue, RT}
     return ()
 end
 
@@ -401,19 +401,19 @@ managed_shadow_ptr(config, ::Type{P}, managed, i) where {P} =
     convert(P, shadow_lane(config, managed, i))
 
 function EnzymeCore.EnzymeRules.forward(config, ofn::Const{typeof(Base.convert)}, ::Type{RT},
-                                        ::Const{Type{P}}, managed::EnzymeCore.Annotation{<:CUDACore.Managed}) where {RT, P <: CuPtr}
+                                        ::Const{<:Type{P}}, managed::EnzymeCore.Annotation{<:CUDACore.Managed}) where {RT, P <: CuPtr}
     forward_return(config, () -> convert(P, managed.val),
                    i -> managed_shadow_ptr(config, P, managed, i))
 end
 
 function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{typeof(Base.convert)}, ::Type{RT},
-                                                 ::Const{Type{P}}, managed::EnzymeCore.Annotation{<:CUDACore.Managed}) where {RT, P <: CuPtr}
+                                                 ::Const{<:Type{P}}, managed::EnzymeCore.Annotation{<:CUDACore.Managed}) where {RT, P <: CuPtr}
     augmented_return(config, RT, () -> convert(P, managed.val),
                      i -> managed_shadow_ptr(config, P, managed, i))
 end
 
 function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{typeof(Base.convert)}, ::Type{RT}, tape,
-                                        ::Const{Type{P}}, managed::EnzymeCore.Annotation{<:CUDACore.Managed}) where {RT, P <: CuPtr}
+                                        ::Const{<:Type{P}}, managed::EnzymeCore.Annotation{<:CUDACore.Managed}) where {RT, P <: CuPtr}
     return (nothing, nothing)
 end
 
