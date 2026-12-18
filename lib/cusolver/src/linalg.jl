@@ -72,9 +72,22 @@ function Base.:\(_A::Symmetric{<:Any,<:CuMatOrAdj}, _B::CuOrAdj)
 
     # LDLᴴ decomposition with partial pivoting
     factors, ipiv, info = sytrf!(uplo, A)
+    check_sytrf_nonsingular(uplo, factors, ipiv)
     ipiv = CuVector{Int64}(ipiv)
     X = sytrs!(uplo, factors, ipiv, B)
     return X
+end
+
+# cuSOLVER's sytrf does not report every exactly-zero pivot in `info` (a zero at index 1
+# goes unreported, as does one at index 64 of a lower factorization), so look for one in
+# the factorization itself. Bunch-Kaufman's 2×2 blocks (negative `ipiv`) are never
+# singular, so a zero 1×1 pivot is the only way the factorization can fail.
+function check_sytrf_nonsingular(uplo, factors, ipiv)
+    singular = iszero.(view(factors, diagind(factors))) .& (ipiv .> 0)
+    # report the pivot LAPACK would: the first one the factorization reaches
+    i = uplo == 'U' ? findlast(singular) : findfirst(singular)
+    i === nothing || throw(SingularException(i))
+    return
 end
 
 # patch JuliaLang/julia#40899 to create a CuArray
