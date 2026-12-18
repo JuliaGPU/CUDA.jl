@@ -639,7 +639,7 @@ system_scope_supported = dev_cap >= v"6.0" &&
         return
     end
     ptx = sprint(io -> CUDA.code_ptx(io, checked_store, Tuple{CuDeviceVector{Int32,1}};
-                                    arch=sm"61", ptx=v"8.8", codegen=:nvptx, kernel=true,
+                                    arch=sm"61", codegen=:nvptx, kernel=true,
                                     dump_module=true))
     @test occursin("atom.gpu", ptx)
     @test !occursin(r"(?:atom|red)\.sys", ptx)
