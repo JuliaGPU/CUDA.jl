@@ -586,7 +586,13 @@ end
     @test occursin("Blocks", str)
 
     str = string(@retry_busy CUDA.@metrics metrics=:memory @cuda threads=32 blocks=32 increment(a))
-    @test occursin("DRAM traffic", str)
+    # the preset leaves out metrics CUPTI doesn't know, e.g., DRAM metrics on Jetson Orin
+    has_dram = @retry_busy CUDA.Profile.exclusive_session("query metrics", "Querying metrics") do
+        CUPTI.ProfilerHost(context()) do host
+            CUDA.Profile.is_available(host, "dram__bytes.sum")
+        end
+    end
+    @test occursin("DRAM traffic", str) == has_dram
 
     @test occursin("No kernels", string(@retry_busy CUDA.@metrics nothing))
     json = JSON.parse(repr("application/json", @retry_busy CUDA.@metrics nothing))
