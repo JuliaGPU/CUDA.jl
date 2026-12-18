@@ -452,41 +452,56 @@ device_compatible_layout(@nospecialize(T)) =
 # compile to executable machine code
 function compile(@nospecialize(job::CompilerJob))
     ptx = emit_ptx(job)
-    image = assemble(job, ptx.asm, ptx.needs_cudadevrt)
+    image = link(job, ptx)
     return (; image, ptx.entry, ptx.relocations, ptx.exception_sites, ptx.param_spill)
 end
 
-const PTXResult = @NamedTuple{asm::String, entry::String,
+# `asm` is PTX code, or LTO-IR for kernels compiled with libNVVM that call functions from
+# libraries of device code (see `@devicecall`), which are listed in `libraries`.
+const PTXResult = @NamedTuple{asm::Union{String,Vector{UInt8}}, entry::String,
                               relocations::GPUCompiler.Relocations,
                               exception_sites::Vector{GPUCompiler.ExceptionSite},
                               param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan},
-                              needs_cudadevrt::Bool}
+                              needs_cudadevrt::Bool, libraries::Vector{Any}}
 
 # check that the kernel can be launched, and lower it to PTX
 function emit_ptx(@nospecialize(job::CompilerJob))
     check_argument_layout(job)
 
-    # inspect the IR while GPUCompiler keeps it (and its context) alive
-    function inspect(asm, meta)
-        ir = meta.ir::LLVM.Module
+    # generate the IR first, to decide on the format of the code by what it calls
+    function emit(ir, meta)
+        externals = GPUCompiler.external_libraries(ir, meta.compiled)
+        # (libraries are identified by their instance, not by what they compare equal to)
+        libraries = Any[]
+        for lib in values(externals)
+            any(other -> other === lib, libraries) || push!(libraries, lib)
+        end
+
+        # to link kernels with LTO-IR from libraries, libNVVM can emit them as LTO-IR too
+        lto = !isempty(libraries) && job.config.target.backend === :nvvm
+        format = lto ? LLVM.CodeGenFileType.Object : LLVM.CodeGenFileType.Assembly
+        # (`compile` only reports failures to the `@device_code` hooks until it returns)
+        asm, _ = GPUCompiler.report_failure(job) do
+            GPUCompiler.emit_asm(job, ir, meta.relocations, format)
+        end
 
         # check if we'll need the device runtime
         undefined_fs = filter(collect(ir.functions)) do f
             isdeclaration(f) && !LLVM.isintrinsic(f) &&
             # intrinsics unknown to the in-process LLVM are still lowered by the back-end
-            !startswith(f.name, "llvm.")
+            !startswith(f.name, "llvm.") && !haskey(externals, f.name)
         end
         intrinsic_fns = ["vprintf", "malloc", "free", "__assertfail",
                          "__nvvm_reflect" #= TODO: should have been optimized away =#]
         needs_cudadevrt = !isempty(setdiff(map(f -> f.name, undefined_fs), intrinsic_fns))
 
         PTXResult((asm, meta.entry.name, meta.relocations, meta.exception_sites,
-                   meta.param_spill, needs_cudadevrt))
+                   meta.param_spill, needs_cudadevrt, libraries))
     end
     try
         # (calls in another world aren't inferred)
         return GPUCompiler.invoke_compiler(job) do job
-            GPUCompiler.compile(inspect, :asm, job)
+            GPUCompiler.compile(emit, :llvm, job)
         end::PTXResult
     catch err
         err isa GPUCompiler.ParamBudgetError || rethrow()
@@ -536,8 +551,13 @@ end
               $(join(lines, '\n'))""" _group=:CUDA
 end
 
-# assemble PTX code into a cubin, linking the device runtime if needed. this only runs
-# external tools on private temporary files, so it does not need `cufunction_lock`.
+# turn the code of a kernel into a cubin. this only runs external tools on private temporary
+# files, and the code of libraries of device code, so it does not need `cufunction_lock`.
+link(@nospecialize(job::CompilerJob), ptx::PTXResult) =
+    isempty(ptx.libraries) ? assemble(job, ptx.asm::String, ptx.needs_cudadevrt) :
+                             link_libraries(job, ptx.asm, ptx.needs_cudadevrt, ptx.libraries)
+
+# assemble PTX code into a cubin, linking the device runtime if needed
 function assemble(@nospecialize(job::CompilerJob), asm::String, needs_cudadevrt::Bool)
     arch = cpu_name(job.config.params.sm)
 
@@ -636,6 +656,160 @@ function assemble(@nospecialize(job::CompilerJob), asm::String, needs_cudadevrt:
     return image
 end
 
+# link a kernel with the code of the libraries of device code it calls into, using nvJitLink
+function link_libraries(@nospecialize(job::CompilerJob), asm, needs_cudadevrt::Bool,
+                        libraries::Vector{Any})
+    isdefined(CUDA_Compiler, :libnvJitLink) ||
+        error("Calling functions from libraries of device code requires nvJitLink, which the selected CUDA toolkit does not provide.")
+    sm = job.config.params.sm
+    codes = map(libraries) do lib
+        code = device_code(lib, sm)
+        code isa DeviceCode ||
+            error("`device_code` for $lib returned a $(typeof(code)), not a `DeviceCode`")
+        code => string(lib)
+    end
+    options = ["-arch=$(cpu_name(sm))"]
+    # LTO-IR from libNVVM for architectures before Blackwell uses its latest reader (see
+    # GPUCompiler's `nvvm_options`), which the linker has to be told about. it also reads
+    # LTO-IR from NVRTC and nvcc that way. (only CUDA 13.5 knows the option, and libNVVM
+    # is only used from that version on.)
+    lto_options = ["-lto"]
+    if base_version(sm) < v"10.0" && compiler_version() >= v"13.5"
+        push!(lto_options, "-nvvm-latest")
+    end
+
+    # optimize LTO-IR from libNVVM together with the LTO-IR of libraries, and lower it to
+    # PTX, leaving calls to the other libraries unresolved. we assemble that PTX like any
+    # other, because nvJitLink compiles code with debug info as with `-G`.
+    #
+    # NOTE: functions in the LTO-IR that only code from the other libraries calls are
+    #       removed, so that the final link fails.
+    if asm isa Vector{UInt8}
+        lto_inputs = [DeviceCode(:ltoir, asm) => "kernel";
+                      filter(code -> first(code).format === :ltoir, codes)]
+        asm = String(nvjitlink([options; lto_options; "-ptx"], lto_inputs; output=:ptx))
+        if job.config.debug_level < 2
+            # (see `mcgen`)
+            asm = replace(asm, r"(\.target .+), debug" => s"\1")
+        end
+        filter!(code -> first(code).format !== :ltoir, codes)
+        # the LTO-IR of libraries may need the device runtime too
+        needs_cudadevrt |= uses_cudadevrt(asm)
+        isempty(codes) && return assemble(job, asm, needs_cudadevrt)
+    end
+
+    # link the PTX code of the kernel with the code of the libraries, as relocatable device
+    # code
+    any(code -> first(code).format === :ltoir, codes) && append!(options, lto_options)
+    if job.config.debug_level == 1
+        push!(options, "-lineinfo")
+    elseif job.config.debug_level >= 2
+        push!(options, "-g")
+    end
+    for flag in job.config.params.ptxas_flags
+        push!(options, "-Xptxas=$flag")
+    end
+    inputs = [DeviceCode(:ptx, asm) => "kernel"; codes]
+    # we can only tell when code in PTX needs the device runtime; `rdc=true` links it too,
+    # as when assembling relocatable device code
+    needs_cudadevrt |= job.config.params.rdc || any(codes) do (code, _)
+        code.format === :ptx && uses_cudadevrt(String(copy(code.data)))
+    end
+    files = needs_cudadevrt ? [CUDA_Compiler.libcudadevrt] : String[]
+    return nvjitlink(options, inputs, files)
+end
+
+# does PTX code call functions from the device runtime?
+uses_cudadevrt(ptx::String) = occursin(r"\.extern\s+\.func[^;]*?\b_*cuda\w*\s*\("s, ptx)
+
+# input types of nvJitLink
+const nvjitlink_input_types = Dict(:cubin => 1, :ptx => 2, :ltoir => 3, :fatbin => 4)
+const NVJITLINK_INPUT_LIBRARY = 6
+
+# link device code into a cubin with nvJitLink, adding `files` as libraries
+function nvjitlink(options::Vector{String}, inputs::Vector{Pair{DeviceCode,String}},
+                   files::Vector{String}=String[]; output::Symbol=:cubin)
+    handle = Ref{Ptr{Cvoid}}(C_NULL)
+    function errorlog()
+        size = Ref{Csize_t}(0)
+        @ccall CUDA_Compiler.libnvJitLink.nvJitLinkGetErrorLogSize(handle[]::Ptr{Cvoid},
+                                                                  size::Ptr{Csize_t})::Cint
+        size[] <= 1 && return ""
+        buf = Vector{UInt8}(undef, size[])
+        @ccall CUDA_Compiler.libnvJitLink.nvJitLinkGetErrorLog(handle[]::Ptr{Cvoid},
+                                                              buf::Ptr{UInt8})::Cint
+        return String(buf[1:end-1])
+    end
+    function infolog()
+        size = Ref{Csize_t}(0)
+        @ccall CUDA_Compiler.libnvJitLink.nvJitLinkGetInfoLogSize(handle[]::Ptr{Cvoid},
+                                                                 size::Ptr{Csize_t})::Cint
+        size[] <= 1 && return ""
+        buf = Vector{UInt8}(undef, size[])
+        @ccall CUDA_Compiler.libnvJitLink.nvJitLinkGetInfoLog(handle[]::Ptr{Cvoid},
+                                                             buf::Ptr{UInt8})::Cint
+        return String(buf[1:end-1])
+    end
+    function check(res, what)
+        res == 0 && return
+        msg = "Failed to link device code: $what failed with code $res"
+        err = errorlog()
+        isempty(err) || (msg *= "\n" * err)
+        msg *= "\nInvocation arguments: $(join(options, ' '))"
+        error(msg)
+    end
+
+    check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkCreate(handle::Ptr{Ptr{Cvoid}}, length(options)::UInt32,
+                                     options::Ptr{Cstring})::Cint),
+          "nvJitLinkCreate")
+    try
+        for (code, name) in inputs
+            data = code.data
+            # PTX is a C string
+            if code.format === :ptx && (isempty(data) || last(data) != 0x00)
+                data = [data; 0x00]
+            end
+            check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkAddData(handle[]::Ptr{Cvoid},
+                                              nvjitlink_input_types[code.format]::Cint,
+                                              data::Ptr{UInt8}, length(data)::Csize_t,
+                                              name::Cstring)::Cint),
+                  "adding $name")
+        end
+        for file in files
+            check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkAddFile(handle[]::Ptr{Cvoid},
+                                              NVJITLINK_INPUT_LIBRARY::Cint,
+                                              file::Cstring)::Cint),
+                  "adding $file")
+        end
+        check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkComplete(handle[]::Ptr{Cvoid})::Cint), "linking")
+        info = infolog()
+        isempty(info) || @debug "Device code linker info log:\n" * info _group=:CUDA
+
+        size = Ref{Csize_t}()
+        if output === :ptx
+            check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkGetLinkedPtxSize(
+                             handle[]::Ptr{Cvoid}, size::Ptr{Csize_t})::Cint),
+                  "nvJitLinkGetLinkedPtxSize")
+            ptx = Vector{UInt8}(undef, size[])
+            check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkGetLinkedPtx(
+                             handle[]::Ptr{Cvoid}, ptx::Ptr{UInt8})::Cint),
+                  "nvJitLinkGetLinkedPtx")
+            return resize!(ptx, size[] - 1)    # (without the terminating NUL)
+        end
+        check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkGetLinkedCubinSize(handle[]::Ptr{Cvoid},
+                                                     size::Ptr{Csize_t})::Cint),
+              "nvJitLinkGetLinkedCubinSize")
+        image = Vector{UInt8}(undef, size[])
+        check(@ccall(CUDA_Compiler.libnvJitLink.nvJitLinkGetLinkedCubin(handle[]::Ptr{Cvoid},
+                                                 image::Ptr{UInt8})::Cint),
+              "nvJitLinkGetLinkedCubin")
+        return image
+    finally
+        handle[] == C_NULL ||
+            @ccall CUDA_Compiler.libnvJitLink.nvJitLinkDestroy(handle::Ptr{Ptr{Cvoid}})::Cint
+    end
+end
+
 # link a compiled image into a session-local `CuFunction` on the active context
 function link_kernel(image::Vector{UInt8}, entry::String,
                      relocs::GPUCompiler.Relocations)
@@ -720,7 +894,7 @@ end
         unlock(cufunction_lock)
         t0 = time_ns()
         image = try
-            assemble(job, ptx.asm, ptx.needs_cudadevrt)
+            link(job, ptx)
         finally
             # (not counting the wait for the lock)
             compile_time += time_ns() - t0

@@ -131,6 +131,20 @@ shfl_xor_sync
 ```
 
 
+## Device libraries
+
+Kernels can call functions from code that isn't written in Julia, such as LTO-IR, PTX or a
+fatbin, like `@ccall` calls functions from shared libraries on the host. This requires
+nvJitLink, which the CUDA toolkits from the JLLs provide.
+
+```@docs
+CUDA.@devicecall
+CUDA.DeviceLibrary
+CUDA.device_code
+CUDA.DeviceCode
+```
+
+
 ## Assertions
 
 ```@docs

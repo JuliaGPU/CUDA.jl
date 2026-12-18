@@ -32,9 +32,12 @@ steps:
           queue: "cuda"
         commands: |
           echo -e "[CUDA_Runtime_jll]\nlocal = \"true\"\n\n[CUDA_Compiler_jll]\nlocal = \"true\"" >LocalPreferences.toml
+          # XXX: the GPUCompiler that CUDACore requires isn't registered yet
+          git clone --depth 1 --branch tb/devicecall https://github.com/JuliaGPU/GPUCompiler.jl gpucompiler
           julia --project=. -e '
             using Pkg
             Pkg.develop([PackageSpec(; path) for path in (
+              "gpucompiler",
               "CUDACore", "CUDATools", "lib/cupti", "lib/nvml",
               "lib/cublas", "lib/cusparse", "lib/cusolver", "lib/cufft", "lib/curand",
               "lib/cudnn", "lib/cutensor", "lib/cutensornet", "lib/custatevec"

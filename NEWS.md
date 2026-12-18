@@ -17,7 +17,7 @@ are listed as subsections of the minor release they belong to.
 
 CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
 CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28,
-GPUArrays 12.3, GPUCompiler 2.30 and GPUToolbox 3.10.
+GPUArrays 12.3, GPUCompiler 2.32 and GPUToolbox 3.10.
 
 The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
 cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
@@ -149,6 +149,12 @@ deprecated (see *Deprecations* below).
 - Precompilation covers more: the first synchronization that waits for the GPU no longer
   compiles code (about 250 ms), and on Julia 1.12 and 1.13, kernels that use `x^n`,
   textures or some `randn` methods are no longer recompiled in every session.
+- Kernels can call functions from libraries of device code that aren't written in Julia,
+  e.g. LTO-IR, PTX or a fatbin, with `CUDA.@devicecall lib.name(args::T...)::R`. A
+  library is a `CUDA.DeviceLibrary` singleton that returns its code from
+  `CUDA.device_code`, possibly generating it then. Kernels compiled with `codegen=:nvvm`
+  are optimized together with LTO-IR from libraries, which can inline its functions.
+  Requires nvJitLink, so a CUDA toolkit from the JLLs.
 
 *Bug fixes*:
 
