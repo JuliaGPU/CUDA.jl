@@ -608,9 +608,14 @@ function try_execution_plan(enginecfg::BackendDescriptor;
                             deviceprop::Union{Nothing,BackendDescriptor}=nothing)
     try
         return make_descriptor(:execution_plan) do plan
-            setattr_handle!(plan)
+            # the handle attribute is deprecated in favor of the device properties, which
+            # also keep the plan from referring to a handle that may be destroyed first
+            if deviceprop === nothing
+                setattr_handle!(plan)
+            else
+                plan[:deviceprop] = deviceprop
+            end
             plan[:engine_config] = enginecfg
-            deviceprop === nothing || (plan[:deviceprop] = deviceprop)
         end
     catch e
         e isa CUDNNError || rethrow()
