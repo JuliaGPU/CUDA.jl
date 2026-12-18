@@ -39,25 +39,27 @@ function runtime_version()
         @static if Sys.iswindows()
             # Read the cudart DLL's PE VS_FIXEDFILEINFO via Win32. NVIDIA encodes the
             # toolkit major.minor in the low 16 bits of dwFileVersionLS as a decimal MMm0
-            # (e.g. 13010 → 13.1.0).
+            # (e.g. 13010 → 13.1.0). The path is passed to the wide-character APIs: the
+            # ANSI ones would interpret our UTF-8 as the system code page, failing on a
+            # non-ASCII depot path (e.g. under a user directory with an accented name).
             path = Libdl.dlpath(libcudart)
             hver = Libdl.dlopen("version.dll")
-            GetFileVersionInfoSizeA = Libdl.dlsym(hver, :GetFileVersionInfoSizeA)
-            GetFileVersionInfoA     = Libdl.dlsym(hver, :GetFileVersionInfoA)
-            VerQueryValueA          = Libdl.dlsym(hver, :VerQueryValueA)
+            GetFileVersionInfoSizeW = Libdl.dlsym(hver, :GetFileVersionInfoSizeW)
+            GetFileVersionInfoW     = Libdl.dlsym(hver, :GetFileVersionInfoW)
+            VerQueryValueW          = Libdl.dlsym(hver, :VerQueryValueW)
 
             handle_ref = Ref{Culong}(0)
-            sz = ccall(GetFileVersionInfoSizeA, Culong, (Cstring, Ptr{Culong}), path, handle_ref)
-            sz == 0 && error("GetFileVersionInfoSizeA returned 0 for $path")
+            sz = ccall(GetFileVersionInfoSizeW, Culong, (Cwstring, Ptr{Culong}), path, handle_ref)
+            sz == 0 && error("GetFileVersionInfoSizeW returned 0 for $path")
             buf = Vector{UInt8}(undef, sz)
-            ok = ccall(GetFileVersionInfoA, Cint, (Cstring, Culong, Culong, Ptr{UInt8}), path, 0, sz, buf)
-            ok == 0 && error("GetFileVersionInfoA failed for $path")
+            ok = ccall(GetFileVersionInfoW, Cint, (Cwstring, Culong, Culong, Ptr{UInt8}), path, 0, sz, buf)
+            ok == 0 && error("GetFileVersionInfoW failed for $path")
 
             info_ptr = Ref{Ptr{UInt8}}(C_NULL)
             len_ref  = Ref{Cuint}(0)
-            ok = ccall(VerQueryValueA, Cint, (Ptr{UInt8}, Cstring, Ptr{Ptr{UInt8}}, Ptr{Cuint}),
+            ok = ccall(VerQueryValueW, Cint, (Ptr{UInt8}, Cwstring, Ptr{Ptr{UInt8}}, Ptr{Cuint}),
                        buf, "\\", info_ptr, len_ref)
-            ok == 0 && error("VerQueryValueA failed for $path")
+            ok == 0 && error("VerQueryValueW failed for $path")
 
             # VS_FIXEDFILEINFO: dwSignature, dwStrucVersion, dwFileVersionMS, dwFileVersionLS, ...
             dwFileVersionLS = unsafe_load(reinterpret(Ptr{UInt32}, info_ptr[]), 4)
