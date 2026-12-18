@@ -375,6 +375,36 @@ end
 # will not matter with more complex kernels.
 
 
+# ### Multidimensional kernels
+
+# The kernels above treat the arrays as one-dimensional. When the problem is naturally
+# two-dimensional, it can be clearer to give every thread a row and a column index. Pass
+# tuples as `threads` and `blocks`, and combine the `x` and `y` fields of the indexing
+# functions:
+
+function gpu_add_2d!(y, x)
+    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+    if i <= size(y, 1) && j <= size(y, 2)
+        @inbounds y[i, j] += x[i, j]
+    end
+    return
+end
+
+x_mat = CUDA.fill(1.0f0, 1000, 500)
+y_mat = CUDA.fill(2.0f0, 1000, 500)
+threads = (16, 16)
+blocks = cld.(size(y_mat), threads)
+@cuda threads=threads blocks=blocks gpu_add_2d!(y_mat, x_mat)
+@test all(Array(y_mat) .== 3.0f0)
+
+# Every thread handles a single element, so the number of blocks is rounded up to cover the
+# whole matrix, and the bounds check skips the threads that fall outside of it. Julia
+# arrays are stored column by column, which is why the `x` index, the one that varies
+# fastest between neighboring threads, is used for the rows: neighboring threads then
+# access neighboring memory.
+
+
 # ### Printing
 
 # When debugging, it's not uncommon to want to print some values. This is achieved with
@@ -413,19 +443,19 @@ synchronize()
 # If you remove the `@inbounds` annotation, instead you get
 #
 # ```
-# ERROR: a exception was thrown during kernel execution.
-#        Run Julia on debug level 2 for device stack traces.
+# ERROR: KernelException: BoundsError during kernel execution on thread (1, 1, 1) in block (5, 1, 1) of device NVIDIA GeForce RTX 5080: Out-of-bounds array access
+# Stacktrace not available, launch the kernel with `@cuda debug_level=2` or run Julia with -g2 for more details.
 # ```
 
 # As the error message mentions, a higher level of debug information will result in a more
 # detailed report. Let's run the same code with with `-g2`:
 #
 # ```
-# ERROR: a exception was thrown during kernel execution.
+# ERROR: KernelException: BoundsError during kernel execution on thread (1, 1, 1) in block (5, 1, 1) of device NVIDIA GeForce RTX 5080: Out-of-bounds array access
 # Stacktrace:
-#  [1] throw_boundserror at abstractarray.jl:484
-#  [2] checkbounds at abstractarray.jl:449
-#  [3] setindex! at /home/tbesard/Julia/CUDA/src/device/array.jl:79
+#  [1] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:49
+#  [2] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:51
+#  [3] setindex! at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/array.jl:203
 #  [4] some_kernel at /tmp/tmpIMYANH:6
 # ```
 
