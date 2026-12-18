@@ -435,6 +435,33 @@ end
     end
 end
 
+# the server thread is gone by the time Julia suspends its threads at exit. on Windows, a
+# thread that is still exiting then gets suspended while holding the loader lock, and the
+# process never finishes exiting. (elsewhere, the other subprocesses cover exiting.)
+Sys.iswindows() && @testset "process exit" begin
+    # it is a race, which output to pipes makes harder to lose (exiting takes longer), so
+    # the result is reported through the exit code
+    script = """
+        using CUDA
+        identity_value(x::Int) = x
+        kernel(out) = (out[1] = @hostcall(identity_value(42)::Int); nothing)
+        out = CUDA.zeros(Int, 1)
+        @cuda kernel(out)
+        synchronize()
+        exit(Array(out)[1] == 42 ? 0 : 1)
+    """
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
+    for _ in 1:5
+        proc = run(pipeline(cmd; stdin=devnull, stdout=devnull, stderr=devnull); wait=false)
+        exited = timedwait(() -> process_exited(proc), 300) === :ok
+        exited || kill(proc)
+        wait(proc)
+        @test exited
+        @test success(proc)
+        exited || break
+    end
+end
+
 if length(devices()) > 1
 @testset "multiple devices" begin
     # concurrent calls from kernels on every device: the server interleaves contexts, and
