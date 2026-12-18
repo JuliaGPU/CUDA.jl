@@ -58,3 +58,15 @@ end
     lua = lu(A)
     @test Matrix(lua.L) * Matrix(lua.U) ≈ Matrix(lua.P) * Matrix(A)
 end
+
+@testset "lu promotion from elty = $elty" for elty in [Float16, ComplexF16, Int32, Int64, Complex{Int32}, Complex{Int64}]
+    A = elty <: Complex ? elty.(complex.(rand(-4:4, n, n), rand(-4:4, n, n))) :
+                          elty.(rand(-4:4, n, n))
+    A += 4n*I   # diagonally dominant, so nonsingular
+    d_A = CuArray(A)
+    d_Af = promote_type(Float32, elty).(d_A)
+    d_F = lu(d_A)
+    @test eltype(d_F) == eltype(d_Af)
+    @test d_F.factors == lu(d_Af).factors
+    @test collect(d_F.L * d_F.U) ≈ A[d_F.p, :]
+end

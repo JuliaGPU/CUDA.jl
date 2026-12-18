@@ -181,3 +181,18 @@ end
         @test Hermitian(bA[i]) ≈ bh_A[i]
     end
 end
+
+@testset "Cholesky promotion from elty = $elty" for elty in [Float16, ComplexF16, Int32, Int64, Complex{Int32}, Complex{Int64}]
+    A = elty <: Complex ? elty.(complex.(rand(-4:4, n, n), rand(-4:4, n, n))) :
+                          elty.(rand(-4:4, n, n))
+    A = A*A' + n*I
+    d_A = CuArray(A)
+    d_Af = promote_type(Float32, elty).(d_A)
+    for uplo in (:U, :L)
+        d_F = cholesky(Hermitian(d_A, uplo))
+        # like LinearAlgebra, Float16 factorizations are computed in Float32 and converted back
+        @test eltype(d_F) == (elty == Float16 ? Float16 : eltype(d_Af))
+        @test collect(d_F.factors) ≈ collect(cholesky(Hermitian(d_Af, uplo)).factors)
+    end
+    @test collect(cholesky(d_A).factors) ≈ collect(cholesky(d_Af).factors)
+end
