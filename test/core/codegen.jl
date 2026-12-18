@@ -243,6 +243,41 @@ end
     end
 end
 
+@testset "local memory for a struct carried through a loop" begin
+    # the struct is copied in and out of a dynamically indexed `Ref` on every iteration.
+    # only the `Ref` needs local memory, the loop-carried copy belongs in registers
+    # (JuliaGPU/GPUCompiler.jl#1184)
+    mod = @eval module $(gensym())
+        using CUDA
+        struct State
+            values::NTuple{63,Float32}
+            steps::Int32
+        end
+        @inline function advance(state::State, i)
+            updated = Ref(state)
+            GC.@preserve updated begin
+                ptr = Ptr{Float32}(Base.unsafe_convert(Ptr{State}, updated))
+                unsafe_store!(ptr, unsafe_load(ptr, mod1(5i, 63)) + 1f0, mod1(i, 63))
+            end
+            next = updated[]
+            return State(next.values, next.steps + Int32(1))
+        end
+        function kernel(out, start, rounds)
+            state = State(start.values, Int32(threadIdx().x))
+            for i in 1:rounds
+                state = advance(state, i + Int(state.steps))
+            end
+            @inbounds out[threadIdx().x] = state.values[1] + state.steps
+            return
+        end
+    end
+    @test @filecheck begin
+        @check "__local_depot{{[0-9]+}}[$(sizeof(mod.State))]"
+        CUDA.code_ptx(mod.kernel, Tuple{CuDeviceArray{Float32,1,AS.Global},mod.State,Int};
+                      kernel=true)
+    end
+end
+
 @testset "non-ASCII debug strings" begin
     # JuliaGPU/CUDA.jl#3274: LLVM 23 echoes `.debug_str` entries, like the names of
     # inlined functions, into PTX comments, which ptxas before CUDA 13.1 rejects when
