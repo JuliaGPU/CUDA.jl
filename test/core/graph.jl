@@ -9,6 +9,9 @@ function on_thread(f, tid)
     return task
 end
 
+# e.g. the Jetson Nano can't page-lock or wrap existing host memory
+can_register = attribute(device(), CUDA.DEVICE_ATTRIBUTE_HOST_REGISTER_SUPPORTED) != 0
+
 @testset "capture and launch" begin
     a = CUDA.zeros(Int, 4)
     a .+= 1     # compile outside of the capture
@@ -29,13 +32,17 @@ end
     @test Array(a) == fill(4, 4)
 
     @test sprint(show, MIME"text/plain"(), graph) == "CuGraph with 1 node: 1 kernel"
-    @test occursin("digraph", sprint(show, MIME"text/vnd.graphviz"(), graph))
+    if CUDA.driver_version() >= v"11.3"
+        @test occursin("digraph", sprint(show, MIME"text/vnd.graphviz"(), graph))
+    end
 
     # the first launch of a graph can be made faster by uploading it
-    exec = instantiate(graph)
-    upload(exec)
-    exec()
-    @test Array(a) == fill(5, 4)
+    if CUDA.driver_version() >= v"11.1"
+        exec = instantiate(graph)
+        upload(exec)
+        exec()
+        @test Array(a) == fill(5, 4)
+    end
 end
 
 @testset "empty graphs" begin
@@ -79,7 +86,11 @@ end
     # neither do views or wrapped arrays
     p = CUDA.ones(Float32, 2048)
     v = view(p, 1025:2048)
-    w = unsafe_wrap(CuArray, fill(2f0, 1024))
+    w = if can_register || CUDACore.supports_hmm(device())
+        unsafe_wrap(CuArray, fill(2f0, 1024))
+    else
+        CUDA.fill(2f0, 1024)
+    end
     kernel(y, v, w) = (i = threadIdx().x; y[i] += v[i] + w[i]; nothing)
     @cuda threads=1024 kernel(y, v, w)
     exec = instantiate(capture(() -> @cuda threads=1024 kernel(y, v, w)))
@@ -179,8 +190,10 @@ end
     @test !is_capturing()
 
     # copying to host memory that the graph can't keep alive
-    pinned = CUDA.pin(zeros(Int, 4))
-    @test_throws CaptureError capture(() -> copyto!(pinned, a))
+    if can_register
+        pinned = CUDA.pin(zeros(Int, 4))
+        @test_throws CaptureError capture(() -> copyto!(pinned, a))
+    end
 
     # other errors are always reported
     @test_throws ArgumentError capture(() -> throw(ArgumentError("oops")); throw_error=false)
@@ -217,11 +230,13 @@ end
     @test Array(a) == [1, 2, 3, 4]
 
     # also from pinned memory
-    h = CUDA.pin(Float32[5, 6, 7, 8])
-    exec = instantiate(capture(() -> copyto!(a, h)))
-    h .= 0
-    exec()
-    @test Array(a) == [5, 6, 7, 8]
+    if can_register
+        h = CUDA.pin(Float32[5, 6, 7, 8])
+        exec = instantiate(capture(() -> copyto!(a, h)))
+        h .= 0
+        exec()
+        @test Array(a) == [5, 6, 7, 8]
+    end
 
     # to use host memory when launching a graph, use arrays backed by host memory
     h = CuArray{Float32,1,CUDA.HostMemory}([1, 2, 3, 4])
@@ -738,7 +753,7 @@ end
         GC.gc(true)
         @test !isalive(weak)
     end
-    check(CUDA.HostMemory)
+    can_register && check(CUDA.HostMemory)
     CUDACore.supports_hmm(device()) && check(CUDA.UnifiedMemory)
 end
 
