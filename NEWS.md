@@ -154,6 +154,12 @@ deprecated (see *Deprecations* below).
   `copyto!(dest, Rdest, src, Rsrc)` uses a single 3-D transfer.
 - cuSPARSE's `mv!`, and so `A * x`, supports BSR matrices with every cuSPARSE version.
 - `randexp` in kernels is faster: 30% lower kernel time in a benchmark on an RTX 5080.
+- `CuArray{T}(x)` and `convert(CuArray{T}, x)` of a `CuArray` (or a view or other
+  wrapper of one) with another element type convert on the GPU instead of copying
+  through host memory: 0.8 ms instead of 190 ms for a 4096×4096 `Float32` matrix
+  converted to `Float64` on an RTX 5080. A value that doesn't fit the new element type
+  now raises a kernel exception, as broadcasting `T.(x)` does, instead of an
+  `InexactError`.
 - Precompilation covers more: the first synchronization that waits for the GPU no longer
   compiles code (about 250 ms), and on Julia 1.12 and 1.13, kernels that use `x^n`,
   textures or some `randn` methods are no longer recompiled in every session.
