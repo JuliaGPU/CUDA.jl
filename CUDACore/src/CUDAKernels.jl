@@ -83,6 +83,9 @@ KI.copyto!(::CUDABackend, A, B) =
 KI.unsafe_free!(A::CuArray) = CUDACore.unsafe_free!(A)
 
 function KI.pagelock!(::CUDABackend, A::Array)
+    # some devices can't page-lock existing memory, e.g., the Jetson Nano
+    attribute(device(), CUDACore.DEVICE_ATTRIBUTE_HOST_REGISTER_SUPPORTED) != 0 ||
+        return missing
     CUDACore.pin(A)
     return nothing
 end
