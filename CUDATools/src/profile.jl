@@ -1794,7 +1794,8 @@ end
 
 function demangle_names!(names::Vector{String})
     isempty(names) && return names
-    demangled = split(readchomp(pipeline(IOBuffer(join(names, '\n')), `$(demumble())`)), '\n')
+    # (`readlines` also strips the carriage returns that demumble emits on Windows)
+    demangled = readlines(pipeline(IOBuffer(join(names, '\n')), `$(demumble())`))
     copy!(names, demangled)
 end
 
