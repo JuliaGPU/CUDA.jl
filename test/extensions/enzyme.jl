@@ -372,6 +372,8 @@ end
 
 curef_alloc(x) = (CuRef{Float32}(1f0); x * x)
 curef_square(x) = (r = CuRef{Float32}(x); r[] * r[])
+curef_value(x) = CuRef(x)[]
+curef_convert(x::Float64) = CuRef{Float32}(x)[]
 function curef_overwrite(x)
     r = CuRef{Float32}(x)
     a = r[]
@@ -399,6 +401,8 @@ const curef_forward = hasmethod(Enzyme.EnzymeRules.forward,
     @test autodiff(Reverse, curef_alloc, Active, Active(3f0)) == ((6f0,),)
 
     # derivatives flow through values stored in a box
+    @test autodiff(Reverse, curef_value, Active, Active(3f0))[1][1] ≈ 1f0
+    @test autodiff(Reverse, curef_convert, Active, Active(3.0))[1][1] ≈ 1.0
     @test autodiff(Reverse, curef_square, Active, Active(3f0))[1][1] ≈ 6f0
     @test autodiff(Reverse, curef_set, Active, Active(3f0))[1][1] ≈ 12f0
 
@@ -413,6 +417,8 @@ const curef_forward = hasmethod(Enzyme.EnzymeRules.forward,
 
     if curef_forward
         @test autodiff(Forward, curef_alloc, Duplicated(3f0, 1f0)) == (6f0,)
+        @test autodiff(Forward, curef_value, Duplicated(3f0, 1f0))[1] ≈ 1f0
+        @test autodiff(Forward, curef_convert, Duplicated(3.0, 1.0))[1] ≈ 1.0
         @test autodiff(Forward, curef_square, Duplicated(3f0, 1f0))[1] ≈ 6f0
         @test autodiff(Forward, curef_set, Duplicated(3f0, 1f0))[1] ≈ 12f0
         dy = autodiff(Forward, curef_square, BatchDuplicated(3f0, (1f0, 2f0)))[1]
