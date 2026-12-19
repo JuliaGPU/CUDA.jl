@@ -639,7 +639,7 @@ system_scope_supported = dev_cap >= v"6.0" &&
         return
     end
     ptx = sprint(io -> CUDA.code_ptx(io, checked_store, Tuple{CuDeviceVector{Int32,1}};
-                                    arch=sm"61", ptx=v"8.8", codegen=:nvptx, kernel=true,
+                                    arch=sm"61", codegen=:nvptx, kernel=true,
                                     dump_module=true))
     @test occursin("atom.gpu", ptx)
     @test !occursin(r"(?:atom|red)\.sys", ptx)
@@ -777,7 +777,7 @@ end
 
 @testset "validation" begin
     # compile up to PTX, where validation runs, without invoking ptxas: the targets
-    # tested here need not be supported by the toolkit or match the test GPU.
+    # tested here need not match the test GPU, but the toolkit's PTX ISA has to support them.
     function validate_kernel(f, tt; arch, kwargs...)
         # libNVVM doesn't support the targets before Turing
         codegen = CUDACore.base_version(arch) < v"7.5" ? :nvptx : CUDACore.default_codegen
@@ -872,7 +872,8 @@ end
     end
     TC = Tuple{CuDeviceVector{ComplexF64,1}}
     @test_throws "128-bit atomic operation (requires compute capability 9.0" validate_kernel(complex_kernel, TC; arch=sm"75")
-    validate_kernel(complex_kernel, TC; arch=sm"90")
+    # (targeting sm_90 needs PTX ISA 7.8, from CUDA 11.8)
+    CUDA.compiler_version() >= v"11.8" && validate_kernel(complex_kernel, TC; arch=sm"90")
 
     # there are no atomics on values of other sizes
     add(x, y) = (x[1] + y[1], x[2] + y[2], x[3] + y[3])
@@ -880,7 +881,7 @@ end
         @atomic a[1] = add(a[1], (1f0, 2f0, 3f0))
         return
     end
-    @test_throws "atomic operations require values of 1, 2, 4, 8 or 16 bytes" validate_kernel(tuple_kernel, Tuple{CuDeviceVector{NTuple{3,Float32},1}}; arch=sm"90")
+    @test_throws "atomic operations require values of 1, 2, 4, 8 or 16 bytes" validate_kernel(tuple_kernel, Tuple{CuDeviceVector{NTuple{3,Float32},1}}; arch=sm"75")
 end
 
 end
@@ -889,7 +890,8 @@ end
     # LLVM implements 8- and 16-bit atomics on the containing 32-bit word, which has to be
     # part of the allocation for compute-sanitizer not to flag an out-of-bounds access.
     function global_kernel(a)
-        UnsafeAtomics.modify!(pointer(a, length(a)), +, one(eltype(a)), UnsafeAtomics.monotonic)
+        UnsafeAtomics.modify!(pointer(a, length(a)), +, one(eltype(a)), UnsafeAtomics.monotonic,
+                              UnsafeAtomics.device)
         return
     end
     @testset for T in (Int8, Int16), len in (1, 3)
