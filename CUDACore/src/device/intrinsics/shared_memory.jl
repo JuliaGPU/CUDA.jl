@@ -96,8 +96,8 @@ end
 end
 
 # get a pointer to shared memory, with known (static) or zero length (dynamic shared memory)
-@llvmgenerated builder function emit_shmem(::Type{T},
-                                           ::Val{len}=Val(0))::LLVMPtr{T,AS.Shared} where {T,len}
+@device_function @llvmgenerated builder function emit_shmem(::Type{T},
+                                                            ::Val{len}=Val(0))::LLVMPtr{T,AS.Shared} where {T,len}
     T_int8 = LLVM.Int8Type()
     T_ptr = convert(LLVMType, LLVMPtr{T,AS.Shared})
 
