@@ -45,6 +45,14 @@ n = 256
     @on_device shmem=sizeof(Float32)*2 CuDynamicSharedArray(Float32, (Int32(1), 0x2))
 end
 
+@testset "construction on the host" begin
+    # shared memory only exists while a kernel is executing (#1047)
+    @test_throws ErrorException CuStaticSharedArray(Float32, 1)
+    @test_throws ErrorException CuStaticSharedArray(Float32, (1,2))
+    @test_throws ErrorException CuDynamicSharedArray(Float32, 1)
+    @test_throws ErrorException @inbounds CuDynamicSharedArray(Float32, (1,2))
+end
+
 
 @testset "dynamic shmem" begin
 
