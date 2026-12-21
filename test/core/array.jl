@@ -70,10 +70,13 @@ using ChainRulesCore: add!!, is_inplaceable_destination
     @test Array(CuVector{Int32}(CuArray(Float32[1, 2, 3]))) == Int32[1, 2, 3]
     @test is_unified(CuArray{Float64}(cu(a; unified=true)))
 
-    # without staging through the host
+    # without staging through the host. `@allocated` counts the whole process,
+    # including other threads and finalizers run by a GC during the conversion,
+    # so take the best of a few runs.
     big = CUDA.rand(Float32, 2^20)
-    CuArray{Float64}(big)
-    @test @allocated(CuArray{Float64}(big)) < sizeof(big)
+    convert_allocs(x) = @allocated CuArray{Float64}(x)
+    convert_allocs(big)
+    @test minimum(_ -> convert_allocs(big), 1:5) < sizeof(big)
   end
 end
 
