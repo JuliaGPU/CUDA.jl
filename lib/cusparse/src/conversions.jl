@@ -144,7 +144,11 @@ function SparseArrays.sparse(I::CuVector{Cint}, J::CuVector{Cint}, V::CuVector{T
     end
 end
 
-for (wrapa, unwrapa) in adjtrans_wrappers
+# like `sparse(::SparseMatrixCSC)`, never return the input itself
+for SparseMatrixType in (:CuSparseMatrixCSC, :CuSparseMatrixCSR, :CuSparseMatrixCOO)
+    @eval SparseArrays.sparse(A::$SparseMatrixType) = copy(A)
+end
+for (wrapa, unwrapa) in Base.tail(adjtrans_wrappers)
     for SparseMatrixType in (:(CuSparseMatrixCSC{T}), :(CuSparseMatrixCSR{T}), :(CuSparseMatrixCOO{T}))
         TypeA = wrapa(SparseMatrixType)
         @eval SparseArrays.sparse(A::$TypeA) where {T} = $(unwrapa(:A))

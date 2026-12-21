@@ -215,6 +215,17 @@ end
             end
         end
     end
+    for T in (CuSparseMatrixCSC, CuSparseMatrixCSR, CuSparseMatrixCOO)
+        x = T(sparse([1, 2, 3], [2, 3, 4], Float32[1, 2, 3], 4, 4))
+        y = sparse(x)
+        @test y isa T{Float32}
+        @test y !== x
+        @test collect(y) == collect(x)
+        # the copy doesn't share storage with the input
+        nonzeros(y) .= 0
+        @test collect(x) != collect(y)
+    end
+
     @test_throws ArgumentError("Format :bad not available, use :csc, :csr, :bsr or :coo.") sparse(dense; fmt=:bad)
     @test_throws ArgumentError("Format :bad not available, use :csc, :csr, or :coo.") sparse(I, J, V; fmt=:bad)
 end
