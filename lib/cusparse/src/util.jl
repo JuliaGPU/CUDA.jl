@@ -12,6 +12,15 @@ function chkmvdims(X, n, Y, m)
 end
 
 """
+check that the BSR matrix `A` consists of whole blocks, i.e., without padding in the last ones
+"""
+function chkwholeblocks(A)
+    if any(!iszero, size(A) .% A.blockDim)
+        throw(ArgumentError("The dimensions of A must be a multiple of its block size, but A has dimensions $(size(A)) and block size $(A.blockDim). Use a CSR matrix instead."))
+    end
+end
+
+"""
 check that the dimensions of matrices `B` and `C` make sense for a multiplication
 """
 function chkmmdims(B, C, k, l, m, n)

@@ -148,6 +148,21 @@ end
     end
 end
 
+@testset "Triangular solves with partial blocks" begin
+    # cuSPARSE solves for whole blocks, so would access X out of bounds
+    A = CuSparseMatrixBSR(CuSparseMatrixCSR(sparse(triu(rand(5, 5)) + I)), 2)
+    x = CuArray(rand(5))
+    X = CuArray(rand(5, 5))
+    for diag in ('N', 'U')
+        @test_throws ArgumentError cuSPARSE.sv2('N', 'U', diag, A, x)
+        for transX in ('N', 'T')
+            @test_throws ArgumentError cuSPARSE.sm2('N', transX, 'U', diag, A, X)
+        end
+    end
+    @test_throws ArgumentError UpperTriangular(A) \ x
+    @test_throws ArgumentError UpperTriangular(A) \ X
+end
+
 @testset "Triangular solves -- CuSparseMatrixBSR" begin
     @testset "y = T \\ x -- $elty" for elty in (Float32, Float64, ComplexF32, ComplexF64)
         for (trans, op) in (('N', identity), ('T', transpose), ('C', adjoint))

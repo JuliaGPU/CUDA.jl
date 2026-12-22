@@ -12,7 +12,8 @@ and `Y` (`'N'` or `'T'`, and `'C'` for real matrices only).
 
 `uplo` selects the triangle of `A` to use (`'U'` or `'L'`), and `diag` is `'U'` for a unit
 diagonal, which is not read, or `'N'`. An error is thrown when the diagonal has a structural
-or numerical zero. For CSR, CSC and COO matrices, use [`sm!`](@ref).
+or numerical zero. The dimensions of `A` must be a multiple of its block size. For CSR, CSC
+and COO matrices, use [`sm!`](@ref).
 
 Wraps `cusparse<t>bsrsm2_solve`, which NVIDIA has deprecated, for the `Float32`, `Float64`,
 `ComplexF32` and `ComplexF64` element types.
@@ -43,7 +44,8 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrsm2_bufferSize, :cusparseSbsrsm2_
             if m != n
                  throw(DimensionMismatch("A must be square, but has dimensions ($m,$n)!"))
             end
-            mb = cld(m, A.blockDim)
+            chkwholeblocks(A)
+            mb = div(m, A.blockDim)
             mX,nX = size(X)
             nrhs = transxy == 'N' ? nX : mX
             if transxy == 'N' && (mX != m)
