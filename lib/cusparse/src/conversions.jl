@@ -792,7 +792,10 @@ function CUDACore.CuMatrix{T}(csc::CuSparseMatrixCSC{T}; index::SparseChar='O') 
     return denseA
 end
 
-Base.copyto!(dest::Matrix{T}, src::AbstractCuSparseMatrix{T}) where T = copyto!(dest, CuMatrix{T}(src))
+Base.copyto!(dest::Array, src::CuSparseMatrix) = copyto!(dest, CuMatrix(src))
+# this densifies on the CPU because cuSPARSE cannot scatter all element types (e.g. Int64),
+# and only takes a `Vector` to avoid an ambiguity with SparseArrays on Julia 1.14
+Base.copyto!(dest::Vector, src::CuSparseVector) = copyto!(dest, Array(src))
 
 function CuSparseMatrixCSR(A::CuMatrix{T}; index::SparseChar='O', sorted::Bool=false) where {T}
     csr = densetosparse(A, :csr, index)
