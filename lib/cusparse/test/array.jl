@@ -449,6 +449,13 @@ using Adapt
         end
     end
 
+    @testset "similar of a BSR matrix keeps the number of entries" begin
+        A = CuSparseMatrixBSR(CuSparseMatrixCSR(sprand(Float32, m, n, 0.2)), blockdim)
+        for B in (similar(A), similar(A, Float64), similar(A, Float64, Int64))
+            @test nnz(B) == nnz(A) == length(nonzeros(B))
+        end
+    end
+
     @testset "similar (out-of-shape) returns a valid empty matrix" begin
         A = sprand(Float32, m, n, 0.2)
         csc = CuSparseMatrixCSC(A)
