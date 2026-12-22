@@ -152,7 +152,7 @@ end
 
 export malloc
 
-@llvmgenerated builder function malloc(sz::Csize_t)::Ptr{Cvoid}
+@device_function @llvmgenerated builder function malloc(sz::Csize_t)::Ptr{Cvoid}
     T_pint8 = LLVM.PointerType(LLVM.Int8Type())
     T_size = convert(LLVMType, Csize_t)
     T_ptr = convert(LLVMType, Ptr{Cvoid})

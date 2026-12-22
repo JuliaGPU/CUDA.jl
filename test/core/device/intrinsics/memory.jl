@@ -307,3 +307,19 @@ end
 end
 
 end
+
+@testset "malloc" begin
+    function kernel(a)
+        ptr = reinterpret(Ptr{Int32}, CUDA.malloc(Csize_t(sizeof(Int32))))
+        unsafe_store!(ptr, a[1] + Int32(1))
+        a[1] = unsafe_load(ptr)
+        return
+    end
+
+    a = CuArray(Int32[41])
+    @cuda kernel(a)
+    @test Array(a) == [42]
+
+    # on the host, this would call the C library's `malloc`
+    @test_throws ErrorException CUDA.malloc(Csize_t(4))
+end
