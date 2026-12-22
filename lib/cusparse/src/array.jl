@@ -780,12 +780,15 @@ function Base.getindex(A::CuSparseMatrixBSR{T}, i0::Integer, i1::Integer) where 
     @boundscheck checkbounds(A, i0, i1)
     i0_block, i0_idx = fldmod1(i0, A.blockDim)
     i1_block, i1_idx = fldmod1(i1, A.blockDim)
-    block_idx = (i0_idx - 1) * A.blockDim + i1_idx - 1
+    block_idx = A.dir == 'R' ? (i0_idx - 1) * A.blockDim + i1_idx :
+                               (i1_idx - 1) * A.blockDim + i0_idx
     c1 = Int(A.rowPtr[i0_block])
     c2 = Int(A.rowPtr[i0_block+1]-1)
     result = zero(T)
     for k in c1:c2
-        A.colVal[k] == i1_block && (result = sum_duplicate(result, nonzeros(A)[k+block_idx]))
+        A.colVal[k] == i1_block || continue
+        offset = (k - 1) * A.blockDim * A.blockDim
+        result = sum_duplicate(result, nonzeros(A)[offset+block_idx])
     end
     return result
 end

@@ -194,6 +194,21 @@ using Adapt
             end
         end
     end
+    # BSR in both block layouts, with missing blocks, and with blocks that extend past
+    # the matrix
+    for dims in ((6, 6), (5, 7)), dir in ('R', 'C'), Ti in (Int32, Int64)
+        s = sparse(reshape(1.0:prod(dims), dims))
+        s[1:2, 3:4] .= 0
+        s[3:4, :] .= 0
+        dropzeros!(s)
+        d_s = CuSparseMatrixBSR{Float64}(CuSparseMatrixCSR{Float64, Ti}(s), 2; dir)
+        CUDACore.@allowscalar begin
+            @test [d_s[i, j] for i in axes(s, 1), j in axes(s, 2)] == s
+            @test_throws BoundsError d_s[0, 1]
+            @test_throws BoundsError d_s[dims[1] + 1, 1]
+            @test_throws BoundsError d_s[1, dims[2] + 1]
+        end
+    end
     # Duplicate (i, j) entries sum, matching SciPy/CuPy and Julia's sparse().
     # Each format stores three entries at (1, 1) whose values sum to 3.
     CUDACore.@allowscalar begin
@@ -223,6 +238,15 @@ using Adapt
             @test d_coo[1, 1] == 3
             @test d_coo[2, 2] == 0
             @test d_coo[1, 2] == 0
+        end
+        # whole blocks for BSR: here, two that both cover the entire matrix
+        for (dir, expected) in (('R', [11 22; 33 44]), ('C', [11 33; 22 44]))
+            d_bsr = CuSparseMatrixBSR{Int}(
+                CuArray(Int32[1, 3]),
+                CuArray(Int32[1, 1]),
+                CuArray([1, 2, 3, 4, 10, 20, 30, 40]),
+                (2, 2), 2, dir, 2)
+            @test [d_bsr[i, j] for i in 1:2, j in 1:2] == expected
         end
         let d_vec = CuSparseVector{Int}(CuArray(Int32[3, 1, 3]), CuArray([10, 7, -4]), 4)
             @test d_vec[1] == 7
