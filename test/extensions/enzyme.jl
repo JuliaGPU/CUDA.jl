@@ -156,6 +156,25 @@ end
     @test all(dA .≈ (2:2:128))
 end
 
+# using the task's stream in differentiated code
+function square_stream!(x)
+    @cuda threads = length(x) stream = stream() square_kernel!(x)
+    synchronize(stream())
+    return nothing
+end
+
+@testset "Task stream" begin
+    A = CuArray(Float32.(1:32))
+    dA = CUDA.ones(32)
+    Enzyme.autodiff(Forward, square_stream!, Const, Duplicated(A, dA))
+    @test all(dA .≈ (2:2:64))
+
+    A = CuArray(Float32.(1:32))
+    dA = CUDA.ones(32)
+    Enzyme.autodiff(Reverse, square_stream!, Duplicated(A, dA))
+    @test all(dA .≈ (2:2:64))
+end
+
 # Converting the arguments with `cudaconvert` inside the differentiated code, as Oceananigans'
 # `launch!` does, passes every activity annotation through the `cudaconvert` rules.
 function weighted_square_kernel!(y, x, w)
