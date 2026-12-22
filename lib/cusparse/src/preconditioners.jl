@@ -13,7 +13,7 @@ cuSPARSE reads the lower triangle of the matrix as stored row by row. For a CSR 
 is the lower triangle of `A`, which is overwritten with the factor `L` of `A ≈ L * L'`. A
 CSC matrix is processed as the CSR storage of its transpose: its upper triangle is read, and
 overwritten with the factor `R = L'` of `A ≈ R' * R`. BSR matrices follow the conventions of
-`bsric02`.
+`bsric02`, and their dimensions must be a multiple of the block size.
 
 The result is meant as a preconditioner for iterative solvers, applied with `ldiv!` on
 triangular views of it.
@@ -29,7 +29,8 @@ function ic02! end
 Compute the incomplete LU factorization with zero fill-in, ILU(0), of the sparse square
 matrix `A` in place, keeping its sparsity pattern. `A` is overwritten with the factors `L`,
 with an implicit unit diagonal, and `U` of `A ≈ L * U`. An error is thrown when the
-factorization hits a zero pivot.
+factorization hits a zero pivot. The dimensions of a BSR matrix must be a multiple of its
+block size.
 
 The result is meant as a preconditioner for iterative solvers, applied with `ldiv!` on
 triangular views of it.
@@ -217,6 +218,7 @@ for (bname,aname,sname,elty) in ((:cusparseSbsric02_bufferSize, :cusparseSbsric0
             if m != n
                 throw(DimensionMismatch("A must be square, but has dimensions ($m,$n)!"))
             end
+            chkwholeblocks(A)
             mb = div(m,A.blockDim)
             info = IC0InfoBSR()
 
@@ -256,6 +258,7 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrilu02_bufferSize, :cusparseSbsril
             if m != n
                 throw(DimensionMismatch("A must be square, but has dimensions ($m,$n)!"))
             end
+            chkwholeblocks(A)
             mb = div(m,A.blockDim)
             info = ILU0InfoBSR()
 

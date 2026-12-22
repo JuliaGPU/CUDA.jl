@@ -67,6 +67,11 @@ end
     end
 end
 
+@testset "$f with partial blocks" for f in (ic02!, ilu02!)
+    A = CuSparseMatrixBSR(CuSparseMatrixCSR(sparse(ones(5, 5) + 5I)), 2)
+    @test_throws ArgumentError f(A)
+end
+
 @testset "ilu02" begin
     @testset for elty in [Float32,Float64,ComplexF32,ComplexF64]
         @testset "csr" begin
