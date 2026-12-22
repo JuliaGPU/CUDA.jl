@@ -19,6 +19,29 @@ using Base: FastMath, @assume_effects
 within(lower, upper) = (val) -> lower <= val <= upper
 
 
+## functions with an LLVM intrinsic
+
+# Use LLVM's intrinsics where available, so that LLVM can simplify them before
+# `legalize_device_ir!` replaces them with libdevice calls.
+#
+# `sin`, `cos`, and the Float32 versions of `tan` and `pow` call libdevice directly, below.
+# LLVM underestimates the cost of their intrinsics, and unrolls loops over them too much.
+for op in (:tan, :acos, :asin, :atan, :cosh, :sinh, :tanh, :exp, :exp2, :exp10,
+           :log, :log2, :log10), T in (Float32, Float64)
+    op === :tan && T === Float32 && continue
+    fn = if tryparse(LLVM.Intrinsic, "llvm.$op") !== nothing
+        T === Float32 ? "llvm.$op.f32" : "llvm.$op.f64"
+    else
+        T === Float32 ? "extern __nv_$(op)f" : "extern __nv_$op"
+    end
+    @eval @device_override Base.$op(x::$T) = ccall($fn, llvmcall, $T, ($T,), x)
+end
+
+for op in (:exp, :exp2, :exp10, :log, :log2, :log10), T in (Float16, BFloat16)
+    @eval @device_override Base.$op(x::$T) = HalfMath.$op(x)
+end
+
+
 ## trigonometric
 
 @device_override Base.cos(x::Float64) = ccall("extern __nv_cos", llvmcall, Cdouble, (Cdouble,), x)
@@ -35,20 +58,20 @@ within(lower, upper) = (val) -> lower <= val <= upper
 @device_override Base.sinpi(x::Float64) = ccall("extern __nv_sinpi", llvmcall, Cdouble, (Cdouble,), x)
 @device_override Base.sinpi(x::Float32) = ccall("extern __nv_sinpif", llvmcall, Cfloat, (Cfloat,), x)
 
-@device_override Base.tan(x::Float64) = ccall("extern __nv_tan", llvmcall, Cdouble, (Cdouble,), x)
 @device_override Base.tan(x::Float32) = ccall("extern __nv_tanf", llvmcall, Cfloat, (Cfloat,), x)
 @device_override FastMath.tan_fast(x::Float32) = ccall("extern __nv_fast_tanf", llvmcall, Cfloat, (Cfloat,), x)
 
+# (before Julia 1.12, a regular `ccall` passes `Ptr` arguments as integers)
 @device_override function Base.sincos(x::Float64)
     s = Ref{Cdouble}()
     c = Ref{Cdouble}()
-    ccall("extern __nv_sincos", llvmcall, Cvoid, (Cdouble, Ptr{Cdouble}, Ptr{Cdouble}), x, s, c)
+    @typed_ccall("__nv_sincos", llvmcall, Cvoid, (Cdouble, Ptr{Cdouble}, Ptr{Cdouble}), x, s, c)
     return (s[], c[])
 end
 @device_override function Base.sincos(x::Float32)
     s = Ref{Cfloat}()
     c = Ref{Cfloat}()
-    ccall("extern __nv_sincosf", llvmcall, Cvoid, (Cfloat, Ptr{Cfloat}, Ptr{Cfloat}), x, s, c)
+    @typed_ccall("__nv_sincosf", llvmcall, Cvoid, (Cfloat, Ptr{Cfloat}, Ptr{Cfloat}), x, s, c)
     return (s[], c[])
 end
 # Base has sincos_fast fall back to the native implementation which is presumed faster,
@@ -58,41 +81,24 @@ end
 @device_override function Base.sincospi(x::Float64)
     s = Ref{Cdouble}()
     c = Ref{Cdouble}()
-    ccall("extern __nv_sincospi", llvmcall, Cvoid, (Cdouble, Ptr{Cdouble}, Ptr{Cdouble}), x, s, c)
+    @typed_ccall("__nv_sincospi", llvmcall, Cvoid, (Cdouble, Ptr{Cdouble}, Ptr{Cdouble}), x, s, c)
     return (s[], c[])
 end
 @device_override function Base.sincospi(x::Float32)
     s = Ref{Cfloat}()
     c = Ref{Cfloat}()
-    ccall("extern __nv_sincospif", llvmcall, Cvoid, (Cfloat, Ptr{Cfloat}, Ptr{Cfloat}), x, s, c)
+    @typed_ccall("__nv_sincospif", llvmcall, Cvoid, (Cfloat, Ptr{Cfloat}, Ptr{Cfloat}), x, s, c)
     return (s[], c[])
 end
 
 
 ## inverse trigonometric
 
-@device_override Base.acos(x::Float64) = ccall("extern __nv_acos", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.acos(x::Float32) = ccall("extern __nv_acosf", llvmcall, Cfloat, (Cfloat,), x)
-
-@device_override Base.asin(x::Float64) = ccall("extern __nv_asin", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.asin(x::Float32) = ccall("extern __nv_asinf", llvmcall, Cfloat, (Cfloat,), x)
-
-@device_override Base.atan(x::Float64) = ccall("extern __nv_atan", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.atan(x::Float32) = ccall("extern __nv_atanf", llvmcall, Cfloat, (Cfloat,), x)
-
 @device_override Base.atan(x::Float64, y::Float64) = ccall("extern __nv_atan2", llvmcall, Cdouble, (Cdouble, Cdouble), x, y)
 @device_override Base.atan(x::Float32, y::Float32) = ccall("extern __nv_atan2f", llvmcall, Cfloat, (Cfloat, Cfloat), x, y)
 
 ## hyperbolic
 
-@device_override Base.cosh(x::Float64) = ccall("extern __nv_cosh", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.cosh(x::Float32) = ccall("extern __nv_coshf", llvmcall, Cfloat, (Cfloat,), x)
-
-@device_override Base.sinh(x::Float64) = ccall("extern __nv_sinh", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.sinh(x::Float32) = ccall("extern __nv_sinhf", llvmcall, Cfloat, (Cfloat,), x)
-
-@device_override Base.tanh(x::Float64) = ccall("extern __nv_tanh", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.tanh(x::Float32) = ccall("extern __nv_tanhf", llvmcall, Cfloat, (Cfloat,), x)
 # Base.tanh(::Float16) is inherited from Julia (computes in Float32, which routes
 # through __nv_tanhf). Hardware `tanh.approx.f16` is approximate, so it lives in
 # FastMath — matching cuda_fp16.hpp where __htanh_approx is separate from __htanh.
@@ -118,59 +124,13 @@ end
 
 ## logarithmic
 
-# Float16 strategy for log/exp variants: compute in Float32 using the approximate
-# hardware path, then patch the handful of inputs (~2–5) where rounding the
-# approximate result back to Float16 disagrees with the IEEE-correct value. The
-# fixup table is the one from cuda_fp16.hpp (__hlog/__hexp/etc.); each entry pairs
-# a Float16 input bit pattern with the ±1 ULP correction needed at that point.
-# After the fixups, the Float16 output matches the IEEE-correct value bit-for-bit,
-# so Julia semantics are preserved while still using the fast lg2.approx/ex2.approx
-# hardware instead of libdevice's full-precision __nv_log*/__nv_exp*.
-
-@device_override Base.log(x::Float64) = ccall("extern __nv_log", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.log(x::Float32) = ccall("extern __nv_logf", llvmcall, Cfloat, (Cfloat,), x)
-@device_override function Base.log(h::Float16)
-    f = @fastmath log(Float32(h))
-    r = Float16(f)
-
-    r = fma(Float16(h == reinterpret(Float16, 0x160D)), reinterpret(Float16, 0x9C00), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x3BFE)), reinterpret(Float16, 0x8010), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x3C0B)), reinterpret(Float16, 0x8080), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x6051)), reinterpret(Float16, 0x1C00), r)
-
-    return r
-end
 @device_override FastMath.log_fast(x::Float32) = ccall("extern __nv_fast_logf", llvmcall, Cfloat, (Cfloat,), x)
 
-@device_override Base.log10(x::Float64) = ccall("extern __nv_log10", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.log10(x::Float32) = ccall("extern __nv_log10f", llvmcall, Cfloat, (Cfloat,), x)
-@device_override function Base.log10(h::Float16)
-    f = @fastmath log10(Float32(h))
-    r = Float16(f)
-
-    r = fma(Float16(h == reinterpret(Float16, 0x338F)), reinterpret(Float16, 0x1000), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x33F8)), reinterpret(Float16, 0x9000), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x57E1)), reinterpret(Float16, 0x9800), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x719D)), reinterpret(Float16, 0x9C00), r)
-
-    return r
-end
 @device_override FastMath.log10_fast(x::Float32) = ccall("extern __nv_fast_log10f", llvmcall, Cfloat, (Cfloat,), x)
 
 @device_override Base.log1p(x::Float64) = ccall("extern __nv_log1p", llvmcall, Cdouble, (Cdouble,), x)
 @device_override Base.log1p(x::Float32) = ccall("extern __nv_log1pf", llvmcall, Cfloat, (Cfloat,), x)
 
-@device_override Base.log2(x::Float64) = ccall("extern __nv_log2", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.log2(x::Float32) = ccall("extern __nv_log2f", llvmcall, Cfloat, (Cfloat,), x)
-@device_override function Base.log2(h::Float16)
-    r = Float16(@fastmath log2(Float32(h)))
-
-    # NB: log2 checks the *output* against the special-case pattern, not the input
-    r = fma(Float16(r == reinterpret(Float16, 0xA2E2)), reinterpret(Float16, 0x8080), r)
-    r = fma(Float16(r == reinterpret(Float16, 0xBF46)), reinterpret(Float16, 0x9400), r)
-
-    return r
-end
 @device_override FastMath.log2_fast(x::Float32) = ccall("extern __nv_fast_log2f", llvmcall, Cfloat, (Cfloat,), x)
 
 @device_function logb(x::Float64) = ccall("extern __nv_logb", llvmcall, Cdouble, (Cdouble,), x)
@@ -182,31 +142,8 @@ end
 
 ## exponential
 
-@device_override Base.exp(x::Float64) = ccall("extern __nv_exp", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.exp(x::Float32) = ccall("extern __nv_expf", llvmcall, Cfloat, (Cfloat,), x)
-@device_override function Base.exp(h::Float16)
-    # exp(x) = exp2(x * log2(e)); the negative-zero addend keeps the fma from
-    # collapsing into a plain multiply (matches cuda_fp16.hpp's hexp).
-    f = fma(Float32(h), log2(Float32(ℯ)), -0f0)
-    r = Float16(@fastmath exp2(f))
-
-    r = fma(Float16(h == reinterpret(Float16, 0x1F79)), reinterpret(Float16, 0x9400), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x25CF)), reinterpret(Float16, 0x9400), r)
-    r = fma(Float16(h == reinterpret(Float16, 0xC13B)), reinterpret(Float16, 0x0400), r)
-    r = fma(Float16(h == reinterpret(Float16, 0xC1EF)), reinterpret(Float16, 0x0200), r)
-
-    return r
-end
 @device_override FastMath.exp_fast(x::Float32) = ccall("extern __nv_fast_expf", llvmcall, Cfloat, (Cfloat,), x)
 
-@device_override Base.exp2(x::Float64) = ccall("extern __nv_exp2", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.exp2(x::Float32) = ccall("extern __nv_exp2f", llvmcall, Cfloat, (Cfloat,), x)
-@device_override function Base.exp2(h::Float16)
-    f = @fastmath exp2(Float32(h))
-    # one-ULP nudge: ex2.approx.ftz.f32 underestimates by ~½ ULP on average, so
-    # bump up by 2^-24 of the result before rounding back to Float16
-    return Float16(muladd(f, 2f0^-24, f))
-end
 @device_override FastMath.exp2_fast(x::Float64) = exp2(x)
 @device_override function FastMath.exp2_fast(x::Float32)
     # LLVM 21 made `ex2.approx` an overloaded intrinsic
@@ -224,20 +161,6 @@ end
     end
 end
 
-@device_override Base.exp10(x::Float64) = ccall("extern __nv_exp10", llvmcall, Cdouble, (Cdouble,), x)
-@device_override Base.exp10(x::Float32) = ccall("extern __nv_exp10f", llvmcall, Cfloat, (Cfloat,), x)
-@device_override function Base.exp10(h::Float16)
-    f = fma(Float32(h), log2(10f0), -0f0)
-    r = Float16(@fastmath exp2(f))
-
-    r = fma(Float16(h == reinterpret(Float16, 0x34DE)), reinterpret(Float16, 0x9800), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x9766)), reinterpret(Float16, 0x9000), r)
-    r = fma(Float16(h == reinterpret(Float16, 0x9972)), reinterpret(Float16, 0x1000), r)
-    r = fma(Float16(h == reinterpret(Float16, 0xA5C4)), reinterpret(Float16, 0x1000), r)
-    r = fma(Float16(h == reinterpret(Float16, 0xBF0A)), reinterpret(Float16, 0x8100), r)
-
-    return r
-end
 @device_override FastMath.exp10_fast(x::Float32) = ccall("extern __nv_fast_exp10f", llvmcall, Cfloat, (Cfloat,), x)
 
 @device_override Base.expm1(x::Float64) = ccall("extern __nv_expm1", llvmcall, Cdouble, (Cdouble,), x)
@@ -405,7 +328,7 @@ end
 @device_function rcbrt(x::Float64) = ccall("extern __nv_rcbrt", llvmcall, Cdouble, (Cdouble,), x)
 @device_function rcbrt(x::Float32) = ccall("extern __nv_rcbrtf", llvmcall, Cfloat, (Cfloat,), x)
 
-@device_override Base.:(^)(x::Float64, y::Float64) = ccall("extern __nv_pow", llvmcall, Cdouble, (Cdouble, Cdouble), x, y)
+@device_override Base.:(^)(x::Float64, y::Float64) = ccall("llvm.pow.f64", llvmcall, Cdouble, (Cdouble, Cdouble), x, y)
 @device_override Base.:(^)(x::Float32, y::Float32) = ccall("extern __nv_powf", llvmcall, Cfloat, (Cfloat, Cfloat), x, y)
 @device_override FastMath.pow_fast(x::Float32, y::Float32) = ccall("extern __nv_fast_powf", llvmcall, Cfloat, (Cfloat, Cfloat), x, y)
 # pow_fast: Base methods call llvm.powi which NVPTX cannot lower (#3065)
@@ -519,7 +442,6 @@ end
 
 @device_function normcdfinv(x::Float64) = ccall("extern __nv_normcdfinv", llvmcall, Cdouble, (Cdouble,), x)
 @device_function normcdfinv(x::Float32) = ccall("extern __nv_normcdfinvf", llvmcall, Cfloat, (Cfloat,), x)
-
 
 
 #
