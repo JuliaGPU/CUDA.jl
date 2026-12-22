@@ -29,11 +29,10 @@ using LinearAlgebra, SparseArrays
             @test Array(J) == Matrix{elty}(I, n, n)
         end
 
-        # the last block extends past the matrix (BSR to CSR conversion keeps that padding)
+        # the last block extends past the matrix
         J = f(CuSparseMatrixBSR(CuSparseMatrixCSR(sprand(elty, n-1, n-1, 0.1)), 2))
-        S = SparseMatrixCSC(CuSparseMatrixCSR(J))
-        @test S[1:n-1, 1:n-1] == Matrix{elty}(I, n-1, n-1)
-        @test sum(S) == n-1
+        @test Array(J) == Matrix{elty}(I, n-1, n-1)
+        @test iszero(Array(nonzeros(J))[end])
 
         csr = CuSparseMatrixCSR(sprand(elty, n, n+1, 0.1))
         for dA in (CuSparseMatrixCSC(csr), csr, CuSparseMatrixCOO(csr), CuSparseMatrixBSR(csr, 1))

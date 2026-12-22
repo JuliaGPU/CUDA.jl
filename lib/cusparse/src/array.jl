@@ -1075,10 +1075,6 @@ function Base.copyto!(dst::SparseMatrixCSC, src::CuSparseMatrix)
     if size(dst) != size(src)
         throw(ArgumentError("Inconsistent Sparse Matrix size"))
     end
-    # converting BSR rounds the size up to whole blocks
-    if src isa CuSparseMatrixBSR && any(d -> d % src.blockDim != 0, size(src))
-        throw(ArgumentError("Cannot copy a BSR matrix whose size is not a multiple of its block size"))
-    end
     if nnz(src) == 0
         # matrices from `similar` with dimensions don't have valid pointers to copy
         fill!(getcolptr(dst), 1)

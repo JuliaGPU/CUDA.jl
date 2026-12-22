@@ -488,6 +488,37 @@ for (n_loc, bd, p_loc) in [(100, 5, 0.02), (5, 1, 0.8), (4, 2, 0.5), (0, 1, 0.0)
     end
 end
 
+@testset "BSR matrices with partial blocks" begin
+    for elty in (Float32, Float64, ComplexF32, ComplexF64, Int32, Int64),
+        dims in ((4, 5), (5, 4), (5, 5), (0, 5), (5, 0)), Ti in (Int32, Int64)
+
+        A = sprand(elty, dims..., 0.6)
+        dA = CuSparseMatrixBSR(CuSparseMatrixCSR{elty, Ti}(A), 2)
+        for T in (CuSparseMatrixCSR, CuSparseMatrixCSC, CuSparseMatrixCOO)
+            dB = T(dA)
+            @test dB isa T{elty, Ti}
+            @test size(dB) == dims
+            @test SparseMatrixCSC(dB) == A
+        end
+        @test SparseMatrixCSC(dA) == A
+        dense_conversion(elty, :csr) && @test Array(dA) == A
+    end
+
+    # only entries outside of the matrix are dropped: zeros inside of it are kept, and
+    # the padding doesn't have to be zero
+    A = sparse([1, 5], [2, 5], [1.0, 2.0], 5, 5)
+    for dir in ('R', 'C')
+        dA = CuSparseMatrixBSR{Float64}(CuSparseMatrixCSR(A), 2; dir)
+        dB = CuSparseMatrixCSR(dA)
+        @test Array(dB.rowPtr) == [1, 3, 5, 5, 5, 6]
+        @test Array(dB.colVal) == [1, 2, 1, 2, 5]
+        @test Array(nonzeros(dB)) == [0, 1, 0, 0, 2]
+
+        fill!(nonzeros(dA), 3)
+        @test Array(nonzeros(CuSparseMatrixCSR(dA))) == fill(3, 5)
+    end
+end
+
 # cuSPARSE's conversion routines only support 32-bit indices; others are narrowed around them
 @testset "conversions with $Ti indices" for Ti in (Int32, Int64)
     with_indices(A::CuSparseMatrixCSC{Tv}) where {Tv} =

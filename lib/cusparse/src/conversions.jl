@@ -647,7 +647,9 @@ for (fname,elty) in ((:cusparseSbsr2csr, :Float32),
                                widemul(nb, bsr.blockDim), widemul(bsr.nnzb, widemul(bsr.blockDim, bsr.blockDim)) + 1)
             cudesca = CuMatrixDescriptor('G', 'L', 'N', index)
             cudescc = CuMatrixDescriptor('G', 'L', 'N', 'O')
-            csrRowPtr = CuArray{Cint}(undef, m + 1)
+            # cuSPARSE converts whole blocks, which can extend past the matrix
+            padded_m, padded_n = mb*bsr.blockDim, nb*bsr.blockDim
+            csrRowPtr = CuArray{Cint}(undef, padded_m + 1)
             # cusparse*bsr2csr does not initialize csrRowPtr when the block grid
             # is empty; pre-fill with the empty-matrix sentinel.
             if iszero(mb) || iszero(nb)
@@ -659,9 +661,9 @@ for (fname,elty) in ((:cusparseSbsr2csr, :Float32),
                    cudesca, nonzeros(bsr), cint_indices(bsr.rowPtr), cint_indices(bsr.colVal),
                    bsr.blockDim, cudescc, csrNzVal, csrRowPtr,
                    csrColInd)
-            # XXX: the size here may not match the expected size, when the matrix dimension
-            #      is not a multiple of the block dimension!
-            CuSparseMatrixCSR{$elty, Ti}(csrRowPtr, csrColInd, csrNzVal, (mb*bsr.blockDim, nb*bsr.blockDim))
+            csr = CuSparseMatrixCSR{$elty, Ti}(csrRowPtr, csrColInd, csrNzVal, (padded_m, padded_n))
+            size(csr) == size(bsr) && return csr
+            return csr[CuVector(1:padded_m) .<= m, CuVector(1:padded_n) .<= n]
         end
     end
 end
