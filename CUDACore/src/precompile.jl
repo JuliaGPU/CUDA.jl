@@ -1,9 +1,10 @@
 # `llvm_compat()` requires being able to initialize the NVPTX backend, and `ptxas_compat()`
-# requires the CUDA compiler, so we run the precompile workload only when both are
-# available, to be able to load this package also on systems where the backend isn't
+# requires the CUDA compiler, so we run the precompile workload only when runtime code
+# generation is enabled (the `runtime_codegen` preference) and both are available,
+# to be able to load this package also on systems where the backend isn't
 # available or where no CUDA compiler was selected (e.g. no driver and no version
 # preference).
-if :NVPTX in LLVM.backends() && CUDA_Compiler.is_available()
+if GPUCompiler.RUNTIME_CODEGEN && :NVPTX in LLVM.backends() && CUDA_Compiler.is_available()
     @compile_workload begin
         # compile a dummy kernel to precompile the GPUCompiler pipeline.
         # this uses the compiler toolchain, but doesn't need a GPU.
