@@ -1,9 +1,5 @@
 export sort_csc, sort_csr, sort_coo
 
-adjtrans_wrappers = ((identity, identity),
-                     (M -> :(Transpose{T, <:$M}), M -> :(GPUArrays._sptranspose(parent($M)))),
-                     (M -> :(Adjoint{T, <:$M}), M -> :(GPUArrays._spadjoint(parent($M)))))
-
 # conversion routines between different sparse and dense storage formats
 
 """
@@ -141,17 +137,6 @@ function SparseArrays.sparse(I::CuVector{Cint}, J::CuVector{Cint}, V::CuVector{T
         return CuSparseMatrixCSR(coo)
     else
         throw(ArgumentError("Format :$fmt not available, use :csc, :csr, or :coo."))
-    end
-end
-
-# like `sparse(::SparseMatrixCSC)`, never return the input itself
-for SparseMatrixType in (:CuSparseMatrixCSC, :CuSparseMatrixCSR, :CuSparseMatrixCOO)
-    @eval SparseArrays.sparse(A::$SparseMatrixType) = copy(A)
-end
-for (wrapa, unwrapa) in Base.tail(adjtrans_wrappers)
-    for SparseMatrixType in (:(CuSparseMatrixCSC{T}), :(CuSparseMatrixCSR{T}), :(CuSparseMatrixCOO{T}))
-        TypeA = wrapa(SparseMatrixType)
-        @eval SparseArrays.sparse(A::$TypeA) where {T} = $(unwrapa(:A))
     end
 end
 
