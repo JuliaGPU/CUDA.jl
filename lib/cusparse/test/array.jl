@@ -449,6 +449,23 @@ using Adapt
         end
     end
 
+    @testset "similar (out-of-shape) returns a valid empty matrix" begin
+        A = sprand(Float32, m, n, 0.2)
+        csc = CuSparseMatrixCSC(A)
+        csr = CuSparseMatrixCSR(A)
+        bsr = CuSparseMatrixBSR(csr, blockdim)
+        @testset for dims in ((10, 15), (10, 0), (0, 15)), T in ((), (Float64, Int64))
+            @test Array(similar(csc, T..., dims...).colPtr) == ones(dims[2] + 1)
+            @test Array(similar(csr, T..., dims...).rowPtr) == ones(dims[1] + 1)
+            @test Array(similar(bsr, T..., dims...).rowPtr) == ones(dims[1] ÷ blockdim + 1)
+            for B in (csc, csr, bsr)
+                @test SparseMatrixCSC(similar(B, T..., dims...)) == spzeros(dims...)
+            end
+        end
+        # partial blocks have a pointer too
+        @test Array(similar(bsr, blockdim + 1, blockdim).rowPtr) == ones(3)
+    end
+
     @testset "similar (explicit Ti override) — $SparseT" for SparseT in
             (CuSparseMatrixCSC, CuSparseMatrixCSR, CuSparseMatrixCOO)
         A = SparseT(sprand(Float32, m, n, 0.2))

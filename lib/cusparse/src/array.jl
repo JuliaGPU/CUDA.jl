@@ -416,22 +416,22 @@ Base.similar(Mat::CuSparseMatrixCOO, ::Type{T}, ::Type{Ti}) where {T, Ti} =
 
 # --- 2D with shape: empty sparse matrix. `Ti` is inherited from source, or supplied. ---
 Base.similar(Mat::CuSparseMatrixCSC{<:Any, Ti}, ::Type{T}, N::Int, M::Int) where {T, Ti} =
-    CuSparseMatrixCSC{T, Ti}(CUDACore.zeros(Ti, 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
+    CuSparseMatrixCSC{T, Ti}(CUDACore.ones(Ti, M + 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
 Base.similar(Mat::CuSparseMatrixCSR{<:Any, Ti}, ::Type{T}, N::Int, M::Int) where {T, Ti} =
-    CuSparseMatrixCSR{T, Ti}(CUDACore.zeros(Ti, 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
+    CuSparseMatrixCSR{T, Ti}(CUDACore.ones(Ti, N + 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
 Base.similar(Mat::CuSparseMatrixCOO{<:Any, Ti}, ::Type{T}, N::Int, M::Int) where {T, Ti} =
     CuSparseMatrixCOO{T, Ti}(CUDACore.zeros(Ti, 0), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
 Base.similar(Mat::CuSparseMatrixBSR{<:Any, Ti}, ::Type{T}, N::Int, M::Int) where {T, Ti} =
-    CuSparseMatrixBSR{T, Ti}(CUDACore.zeros(Ti, 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M), Mat.blockDim, Mat.dir, 0)
+    CuSparseMatrixBSR{T, Ti}(CUDACore.ones(Ti, cld(N, Mat.blockDim) + 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M), Mat.blockDim, Mat.dir, 0)
 
 Base.similar(Mat::CuSparseMatrixCSC, ::Type{T}, ::Type{Ti}, N::Int, M::Int) where {T, Ti} =
-    CuSparseMatrixCSC{T, Ti}(CUDACore.zeros(Ti, 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
+    CuSparseMatrixCSC{T, Ti}(CUDACore.ones(Ti, M + 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
 Base.similar(Mat::CuSparseMatrixCSR, ::Type{T}, ::Type{Ti}, N::Int, M::Int) where {T, Ti} =
-    CuSparseMatrixCSR{T, Ti}(CUDACore.zeros(Ti, 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
+    CuSparseMatrixCSR{T, Ti}(CUDACore.ones(Ti, N + 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
 Base.similar(Mat::CuSparseMatrixCOO, ::Type{T}, ::Type{Ti}, N::Int, M::Int) where {T, Ti} =
     CuSparseMatrixCOO{T, Ti}(CUDACore.zeros(Ti, 0), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M))
 Base.similar(Mat::CuSparseMatrixBSR, ::Type{T}, ::Type{Ti}, N::Int, M::Int) where {T, Ti} =
-    CuSparseMatrixBSR{T, Ti}(CUDACore.zeros(Ti, 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M), Mat.blockDim, Mat.dir, 0)
+    CuSparseMatrixBSR{T, Ti}(CUDACore.ones(Ti, cld(N, Mat.blockDim) + 1), CUDACore.zeros(Ti, 0), CuVector{T}(undef, 0), (N, M), Mat.blockDim, Mat.dir, 0)
 
 # Forwarders: no T (eltype inherited) → (Tv, n, m); tuple shape → varargs.
 Base.similar(Mat::CuSparseMatrixCSC{Tv}, N::Int, M::Int) where {Tv} = similar(Mat, Tv, N, M)
@@ -1074,13 +1074,6 @@ end
 function Base.copyto!(dst::SparseMatrixCSC, src::CuSparseMatrix)
     if size(dst) != size(src)
         throw(ArgumentError("Inconsistent Sparse Matrix size"))
-    end
-    if nnz(src) == 0
-        # matrices from `similar` with dimensions don't have valid pointers to copy
-        fill!(getcolptr(dst), 1)
-        resize!(rowvals(dst), 0)
-        resize!(nonzeros(dst), 0)
-        return dst
     end
     csc = CuSparseMatrixCSC(src)
     resize!(rowvals(dst), length(rowvals(csc)))
