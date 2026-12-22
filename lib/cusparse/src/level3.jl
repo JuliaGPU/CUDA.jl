@@ -57,31 +57,31 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrsm2_bufferSize, :cusparseSbsrsm2_
             ldx = max(1,stride(X,2))
             info = bsrsm2Info_t[0]
             cusparseCreateBsrsm2Info(info)
-
-            function bufferSize()
-                out = Ref{Cint}(1)
-                $bname(handle(), A.dir, transa, transxy,
-                       mb, nrhs, A.nnzb, desc, nonzeros(A), A.rowPtr,
-                       A.colVal, A.blockDim, info[],
-                       out)
-                return out[]
-            end
-            with_workspace(bufferSize) do buffer
-                $aname(handle(), A.dir, transa, transxy,
-                        mb, nrhs, A.nnzb, desc, nonzeros(A), A.rowPtr,
-                        A.colVal, A.blockDim, info[],
-                        CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
-                posit = Ref{Cint}(1)
-                cusparseXbsrsm2_zeroPivot(handle(), info[], posit)
-                if posit[] >= 0
-                    error("Structural/numerical zero in A at ($(posit[]),$(posit[])))")
+            try
+                function bufferSize()
+                    out = Ref{Cint}(1)
+                    $bname(handle(), A.dir, transa, transxy,
+                           mb, nrhs, A.nnzb, desc, nonzeros(A), A.rowPtr,
+                           A.colVal, A.blockDim, info[],
+                           out)
+                    return out[]
                 end
-                $sname(handle(), A.dir, transa, transxy, mb,
-                        nrhs, A.nnzb, alpha, desc, nonzeros(A), A.rowPtr,
-                        A.colVal, A.blockDim, info[], X, ldx, X, ldx,
-                        CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                with_workspace(bufferSize) do buffer
+                    $aname(handle(), A.dir, transa, transxy,
+                            mb, nrhs, A.nnzb, desc, nonzeros(A), A.rowPtr,
+                            A.colVal, A.blockDim, info[],
+                            CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                    # these throw on a zero pivot; numerical ones are only found by the solve
+                    cusparseXbsrsm2_zeroPivot(handle(), info[], Ref{Cint}())
+                    $sname(handle(), A.dir, transa, transxy, mb,
+                            nrhs, A.nnzb, alpha, desc, nonzeros(A), A.rowPtr,
+                            A.colVal, A.blockDim, info[], X, ldx, X, ldx,
+                            CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                    cusparseXbsrsm2_zeroPivot(handle(), info[], Ref{Cint}())
+                end
+            finally
+                cusparseDestroyBsrsm2Info(info[1])
             end
-            cusparseDestroyBsrsm2Info(info[1])
             X
         end
     end
