@@ -1152,29 +1152,39 @@ Resize `a` to contain `n` elements. If `n` is smaller than the current collectio
 the first `n` elements will be retained. If `n` is larger, the new elements are not
 guaranteed to be initialized.
 """
-function Base.resize!(A::CuVector{T}, n::Integer) where T
-  n == length(A) && return A
+Base.resize!(A::CuVector, n::Integer) = resize_memory!(A, resize_capacity(A, n), n)
 
-  # only resize when the new length exceeds the capacity or is much smaller. arrays that
-  # don't start at the beginning of their memory (like views) can't tell how much of it
-  # they may use, and elements of zero size (like unions of singletons) don't tell the
-  # capacity, so those are reallocated when growing.
+# the number of elements that fit in the memory of an array. arrays that don't start at the
+# beginning of their memory (like views) can't tell how much of it they may use, and
+# elements of zero size (like unions of singletons) don't tell the capacity.
+function capacity(A::CuVector{T}) where T
   sz = aligned_sizeof(T)
-  cap = iszero(A.offset) && !iszero(sz) ? A.maxsize ÷ sz : 0
-  if n > cap || n < cap ÷ 4
-    len = if n < cap
-      # shrink to fit
-      n
-    elseif cap * sz > RESIZE_THRESHOLD
-      # large arrays grown by fixed increments
-      max(n, cap + RESIZE_INCREMENT ÷ sz)
-    else
-      # small arrays are doubled in size
-      max(n, 2 * length(A))
-    end
+  iszero(A.offset) && !iszero(sz) ? A.maxsize ÷ sz : 0
+end
 
+# the capacity to reallocate an array with when resizing it, or `nothing` to keep its memory
+function resize_capacity(A::CuVector{T}, n::Integer) where T
+  n == length(A) && return nothing
+
+  # only resize when the new length exceeds the capacity or is much smaller
+  cap = capacity(A)
+  cap ÷ 4 <= n <= cap && return nothing
+  if n < cap
+    # shrink to fit
+    n
+  elseif cap * aligned_sizeof(T) > RESIZE_THRESHOLD
+    # large arrays grown by fixed increments
+    max(n, cap + RESIZE_INCREMENT ÷ aligned_sizeof(T))
+  else
+    # small arrays are doubled in size
+    max(n, 2 * length(A))
+  end
+end
+
+function resize_memory!(A::CuVector{T}, len::Union{Nothing,Integer}, n::Integer) where T
+  if len !== nothing
     # determine the new buffer size
-    maxsize = len * sz
+    maxsize = len * aligned_sizeof(T)
     bufsize = if Base.isbitsunion(T)
       # type tag array past the data
       maxsize + len

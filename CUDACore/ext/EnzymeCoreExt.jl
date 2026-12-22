@@ -369,6 +369,100 @@ function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{R
     end
 end
 
+### resizing
+
+# `resize!` allocates and frees memory itself, which Enzyme cannot differentiate. Whether it
+# reallocates depends on the capacity of the array, and determines which other arrays (like
+# views) it still shares memory with. The capacity of a shadow can differ, so make that
+# decision once, for the array itself, and have its shadows follow.
+
+# the shadow of an inactive array is the array itself when using runtime activity
+@inline resize_shadow(config, A::Const, i) = A.val
+@inline resize_shadow(config, A, i) = shadow_lane(config, A, i)
+
+function resize_primal!(A::CuVector, shadows, n)
+    len = CUDACore.resize_capacity(A, n)
+    if len === nothing && any(dA -> n > max(length(dA), CUDACore.capacity(dA)), shadows)
+        throw(ArgumentError("cannot resize the shadow of this array to $n elements like the array itself, without reallocating. Differentiate with respect to a `copy` of the array, which has no spare capacity."))
+    end
+    CUDACore.resize_memory!(A, len, n)
+    return len
+end
+
+function zero_elements!(A::CuVector, inds)
+    isempty(inds) || fill!(reinterpret(UInt8, view(A, inds)), 0x00)
+    return
+end
+
+function EnzymeCore.EnzymeRules.forward(config, ofn::Const{typeof(resize!)}, ::Type{RT},
+                                        A::EnzymeCore.Annotation{<:CuVector},
+                                        n::EnzymeCore.Annotation{<:Integer}) where {RT}
+    shadows = ntuple(i -> resize_shadow(config, A, i), Val(EnzymeRules.width(config)))
+    len = resize_primal!(A.val, shadows, n.val)
+    foreach(shadows) do dA
+        dA === A.val && return
+        kept = length(dA)
+        CUDACore.resize_memory!(dA, len, n.val)
+        len === nothing || zero_elements!(dA, kept+1:length(dA))
+    end
+    forward_return(config, () -> A.val, i -> shadows[i])
+end
+
+struct ResizeTape{A}
+    len::Int
+    # the original memory of a reallocated shadow, which other arrays may still share
+    old::Union{Nothing,A}
+end
+
+function augmented_resize!(dA::CT, len, n) where {T, CT <: CuVector{T}}
+    kept = length(dA)
+    old = len === nothing ? nothing :
+          CuArray{T,1}(copy(dA.data), size(dA); dA.maxsize, dA.offset)
+    CUDACore.resize_memory!(dA, len, n)
+    # derivatives that were already present move along with the array
+    old === nothing || zero_elements!(old, 1:min(kept, n))
+    # new elements are uninitialized, and so is their shadow, even when growing in place
+    zero_elements!(dA, kept+1:n)
+    return ResizeTape{CT}(kept, old)
+end
+
+function reverse_resize!(dA::CuVector, tape::ResizeTape)
+    (; len, old) = tape
+    if old !== nothing
+        kept = 1:min(len, length(dA))
+        isempty(kept) || (view(old, kept) .+= view(dA, kept))
+        CUDACore.unsafe_free!(dA.data)
+        dA.data = copy(old.data)
+        dA.maxsize = old.maxsize
+        dA.offset = old.offset
+    end
+    dA.dims = (len,)
+    return
+end
+
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{typeof(resize!)}, ::Type{RT},
+                                                 A::EnzymeCore.Annotation{CT},
+                                                 n::EnzymeCore.Annotation{<:Integer}) where {RT, CT <: CuVector}
+    shadows = ntuple(i -> resize_shadow(config, A, i), Val(EnzymeRules.width(config)))
+    len = resize_primal!(A.val, shadows, n.val)
+    tape = map(shadows) do dA
+        dA === A.val ? ResizeTape{CT}(length(dA), nothing) :
+                       augmented_resize!(dA, len, n.val)
+    end
+    augmented_return(config, RT, () -> A.val, i -> shadows[i], tape)
+end
+
+function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{typeof(resize!)}, ::Type{RT}, tape,
+                                        A::EnzymeCore.Annotation{<:CuVector},
+                                        n::EnzymeCore.Annotation{<:Integer}) where {RT}
+    ntuple(Val(EnzymeRules.width(config))) do i
+        dA = resize_shadow(config, A, i)
+        dA === A.val || reverse_resize!(dA, tape[i])
+        return
+    end
+    return (nothing, nothing)
+end
+
 ### reference boxes
 
 # `CuRefValue{T}()` allocates its buffer through `pool_alloc`, which also updates the
