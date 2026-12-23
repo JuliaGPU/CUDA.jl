@@ -468,3 +468,44 @@ using Adapt
         @test_throws MethodError similar(A, Float64, Int64, (4, 4, 4))
     end
 end
+
+@testset "copyto! to the CPU" begin
+    x = sprand(ComplexF64, m, n, 0.2)
+    d_x = CuSparseMatrixCSC(x)
+    # the destination can have more or fewer entries, and other element and index types
+    for y in (spzeros(ComplexF64, Int32, m, n), spzeros(ComplexF64, m, n),
+              sprand(ComplexF64, m, n, 0.9), spzeros(ComplexF32, m, n))
+        @test copyto!(y, d_x) === y
+        @test y == convert(typeof(y), x)
+    end
+    for d_x in (CuSparseMatrixCSC(x), CuSparseMatrixCSR(x), CuSparseMatrixCOO(x),
+                CuSparseMatrixBSR(CuSparseMatrixCSR(x), blockdim))
+        y = sprand(ComplexF64, m, n, 0.9)
+        @test copyto!(y, d_x) === y
+        @test y == x
+        @test_throws ArgumentError copyto!(spzeros(ComplexF64, n, m), d_x)
+
+        # sources without entries, including ones from `similar`
+        for dims in ((m, n), (m, 0), (0, n))
+            y = sprand(ComplexF64, dims..., 0.9)
+            copyto!(y, similar(d_x, dims...))
+            @test getcolptr(y) == ones(dims[2] + 1)
+            @test isempty(rowvals(y)) && isempty(nonzeros(y))
+        end
+    end
+    y = copy(x)
+    @test copyto!(y, CuSparseMatrixCSC(spzeros(ComplexF64, m, n))) == spzeros(m, n)
+
+    # partial blocks
+    d_x = CuSparseMatrixBSR(CuSparseMatrixCSR(sprand(4, 5, 0.6)), 2)
+    @test_throws "not a multiple of its block size" copyto!(spzeros(4, 5), d_x)
+    @test_throws "Inconsistent Sparse Matrix size" copyto!(spzeros(4, 6), d_x)
+
+    x = sprand(m, 0.2)
+    d_x = CuSparseVector(x)
+    for y in (spzeros(Float64, Int32, m), spzeros(m), sprand(m, 0.9))
+        @test copyto!(y, d_x) === y
+        @test y == x
+    end
+    @test_throws ArgumentError copyto!(spzeros(n), d_x)
+end

@@ -1058,6 +1058,43 @@ Base.copy(Mat::CuSparseMatrixBSR) = copyto!(similar(Mat), Mat)
 Base.copy(Mat::CuSparseMatrixCOO) = copyto!(similar(Mat), Mat)
 Base.copy(Mat::CuSparseArrayCSR) = CuSparseArrayCSR(copy(Mat.rowPtr), copy(Mat.colVal), copy(nonzeros(Mat)), size(Mat))
 
+## copying from sparse GPU arrays to the CPU
+
+function Base.copyto!(dst::SparseVector, src::CuSparseVector)
+    if length(dst) != length(src)
+        throw(ArgumentError("Inconsistent Sparse Vector size"))
+    end
+    resize!(nonzeroinds(dst), length(nonzeroinds(src)))
+    resize!(nonzeros(dst), length(nonzeros(src)))
+    copyto!(nonzeroinds(dst), nonzeroinds(src))
+    copyto!(nonzeros(dst), nonzeros(src))
+    dst
+end
+
+function Base.copyto!(dst::SparseMatrixCSC, src::CuSparseMatrix)
+    if size(dst) != size(src)
+        throw(ArgumentError("Inconsistent Sparse Matrix size"))
+    end
+    # converting BSR rounds the size up to whole blocks
+    if src isa CuSparseMatrixBSR && any(d -> d % src.blockDim != 0, size(src))
+        throw(ArgumentError("Cannot copy a BSR matrix whose size is not a multiple of its block size"))
+    end
+    if nnz(src) == 0
+        # matrices from `similar` with dimensions don't have valid pointers to copy
+        fill!(getcolptr(dst), 1)
+        resize!(rowvals(dst), 0)
+        resize!(nonzeros(dst), 0)
+        return dst
+    end
+    csc = CuSparseMatrixCSC(src)
+    resize!(rowvals(dst), length(rowvals(csc)))
+    resize!(nonzeros(dst), length(nonzeros(csc)))
+    copyto!(getcolptr(dst), getcolptr(csc))
+    copyto!(rowvals(dst), rowvals(csc))
+    copyto!(nonzeros(dst), nonzeros(csc))
+    dst
+end
+
 # input/output
 
 for (gpu, cpu) in [:CuSparseVector => :SparseVector]
