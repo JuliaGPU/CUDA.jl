@@ -490,6 +490,43 @@ function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{R
     return ()
 end
 
+# `CuRefValue{T}(x)` checks whether the stream is being captured, and initializes the box
+# differently if so. Enzyme fails to compile through either part, so the constructor gets
+# its own rules: the shadow box holds the shadow of `x`. For an active `x`, it starts zeroed
+# instead, and the derivative that accumulates in it during the reverse pass is that of `x`.
+
+curef_shadow(config, ::Type{CT}, x::Const, i) where {CT} = CT(EnzymeCore.make_zero(x.val))
+curef_shadow(config, ::Type{CT}, x::Active, i) where {CT} = zeroed_curef(CT)
+curef_shadow(config, ::Type{CT}, x, i) where {CT} = CT(shadow_lane(config, x, i))
+
+# a mixed-activity `x` isn't supported: its active part would have to be read back from the
+# shadow box
+const CuRefInit{T} = Union{Const{T}, Active{T}, Duplicated{T}, DuplicatedNoNeed{T},
+                           BatchDuplicated{T}, BatchDuplicatedNoNeed{T}}
+
+function EnzymeCore.EnzymeRules.forward(config, ofn::Const{<:Type{CT}}, ::Type{RT},
+                                        x::CuRefInit{T}) where {T, CT <: CUDACore.CuRefValue{T}, RT}
+    forward_return(config, () -> ofn.val(x.val), i -> curef_shadow(config, CT, x, i))
+end
+
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{<:Type{CT}}, ::Type{RT},
+                                                 x::CuRefInit{T}) where {T, CT <: CUDACore.CuRefValue{T}, RT}
+    primal = () -> ofn.val(x.val)
+    x isa Active || return augmented_return(config, RT, primal, i -> curef_shadow(config, CT, x, i))
+
+    # the shadow boxes are needed for the derivative of `x`, even if the caller doesn't
+    # need them
+    width = EnzymeRules.width(config)
+    shadow = width == 1 ? zeroed_curef(CT) : ntuple(_ -> zeroed_curef(CT), Val(width))
+    augmented_return(config, RT, primal, i -> width == 1 ? shadow : shadow[i], shadow)
+end
+
+function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{RT}, tape,
+                                        x::CuRefInit{T}) where {T, CT <: CUDACore.CuRefValue{T}, RT}
+    x isa Active || return (nothing,)
+    return (EnzymeRules.width(config) == 1 ? tape[] : map(getindex, tape),)
+end
+
 # Enzyme loses the shadow when taking the device address of a buffer (which also takes
 # stream ownership of it), so return the address of the shadow buffer explicitly. Copies
 # from and to that address are then differentiated by the `unsafe_copyto!` rules in
