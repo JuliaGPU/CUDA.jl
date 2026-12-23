@@ -455,3 +455,21 @@ end
     proc, out, err = julia_exec(`-e $script`, "CUDA_VISIBLE_DEVICES"=>"-1")
     @test success(proc)
 end
+
+# hide the system's driver behind a library that cannot be loaded. compute-sanitizer already
+# loads the driver before Julia starts, so it cannot be hidden there.
+Sys.islinux() && !sanitize && @testset "initialization without a driver" begin
+    script = """
+        using CUDA, Test
+        @test !CUDA.functional()
+        @test_throws "CUDA driver not found" CUDA.driver_version()
+        @test_throws "CUDA driver not found" CUDA.driver_version() >= v"12"
+    """
+
+    mktempdir() do dir
+        touch(joinpath(dir, "libcuda.so.1"))
+        proc, out, err = julia_exec(`-e $script`, "LD_LIBRARY_PATH"=>dir)
+        success(proc) || println(out, err)
+        @test success(proc)
+    end
+end
