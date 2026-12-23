@@ -27,13 +27,17 @@ end
 function EnzymeCore.EnzymeRules.inactive(::typeof(cufunction), args...; kwargs...)
     return nothing
 end
-# a stream has no derivative. the rule covers `stream` as a whole, as Enzyme can't tell that
-# both the task's existing stream and a newly created one are inactive
-function EnzymeCore.EnzymeRules.inactive(::typeof(stream), args...)
-    return nothing
+# handles of the driver have no derivative, also when they are stored or passed as a keyword
+# argument
+for T in (:CuContext, :CuPrimaryContext, :CuStream, :CuEvent, :CuModule, :CuFunction,
+          :CuMemoryPool)
+    @eval EnzymeCore.EnzymeRules.inactive_type(::Type{CUDACore.$T}) = true
 end
-# streams that are stored, or passed as a keyword argument, are inactive too
-EnzymeCore.EnzymeRules.inactive_type(::Type{CuStream}) = true
+# the rules cover these functions as a whole, as Enzyme can't tell that both the task's
+# existing state and what is newly created are inactive
+for f in (:stream, :context, :device)
+    @eval EnzymeCore.EnzymeRules.inactive(::typeof(CUDACore.$f), args...) = nothing
+end
 
 function EnzymeCore.compiler_job_from_backend(backend::CUDABackend, @nospecialize(F::Type), @nospecialize(TT::Type))
     mi = GPUCompiler.methodinstance(F, TT)
