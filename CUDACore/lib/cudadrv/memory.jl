@@ -446,7 +446,7 @@ function Base.unsafe_copyto!(dst::Ptr{T}, src::CuPtr{T}, N::Integer;
         # `cuMemcpyDtoHAsync`, so let the driver infer the direction
         cuMemcpyAsync(reinterpret(CuPtr{Cvoid}, dst), src, nbytes, stream)
     end
-    async || synchronize(stream)
+    async || wait_for_stream(stream)
     return dst
 end
 
@@ -462,7 +462,7 @@ function Base.unsafe_copyto!(dst::CuPtr{T}, src::Ptr{T}, N::Integer;
         # (see `unsafe_copyto!(::Ptr, ::CuPtr)`)
         cuMemcpyAsync(dst, reinterpret(CuPtr{Cvoid}, staged), nbytes, stream)
     end
-    async || synchronize(stream)
+    async || wait_for_stream(stream)
     return dst
 end
 
@@ -488,7 +488,7 @@ function Base.unsafe_copyto!(dst::CuPtr{T}, src::CuPtr{T}, N::Integer;
                               nbytes, stream)
         end
     end
-    async || synchronize(stream)
+    async || wait_for_stream(stream)
     return dst
 end
 
@@ -498,7 +498,7 @@ function Base.unsafe_copyto!(dst::CuArrayPtr{T}, doffs::Integer, src::Ptr{T}, N:
     nbytes = N*aligned_sizeof(T)
     nbytes == 0 && return dst
     capture_submission(() -> cuMemcpyHtoAAsync_v2(dst, doffs, src, nbytes, stream), stream)
-    async || synchronize(stream)
+    async || wait_for_stream(stream)
     return dst
 end
 
@@ -508,7 +508,7 @@ function Base.unsafe_copyto!(dst::Ptr{T}, src::CuArrayPtr{T}, soffs::Integer, N:
     nbytes = N*aligned_sizeof(T)
     nbytes == 0 && return dst
     capture_submission(() -> cuMemcpyAtoHAsync_v2(dst, src, soffs, nbytes, stream), stream)
-    async || synchronize(stream)
+    async || wait_for_stream(stream)
     return dst
 end
 
@@ -616,7 +616,7 @@ function unsafe_copy2d!(dst::Union{Ptr{T},CuPtr{T},CuArrayPtr{T}}, dstTyp::Type{
         width*aligned_sizeof(T), height
     ))
     capture_submission(() -> cuMemcpy2DAsync_v2(params_ref, stream), stream)
-    async || synchronize(stream)
+    async || wait_for_stream(stream)
     return dst
 end
 
@@ -716,7 +716,7 @@ function unsafe_copy3d!(dst::Union{Ptr{T},CuPtr{T},CuArrayPtr{T}}, dstTyp::Type{
         width*aligned_sizeof(T), height, depth
     ))
     capture_submission(() -> cuMemcpy3DAsync_v2(params_ref, stream), stream)
-    async || synchronize(stream)
+    async || wait_for_stream(stream)
     return dst
 end
 

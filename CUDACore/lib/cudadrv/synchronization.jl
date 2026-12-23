@@ -55,7 +55,8 @@ function synchronize_object(obj::SyncObject; blocking::Bool, spin::Bool)
     # there is no way to poll an entire context (querying the legacy stream does not cover
     # non-blocking streams)
     pollable = !(obj isa CuContext)
-    nonblocking = !blocking && use_nonblocking_synchronization
+    # (hostcall handlers run on a foreign thread, which must not wait on the scheduler)
+    nonblocking = !blocking && use_nonblocking_synchronization && !on_hostcall_server()
 
     # if polling finds the object to be done, there's no need to synchronize again: `isdone`
     # reports errors, and a successful query counts as synchronization (e.g., for accessing
@@ -133,7 +134,31 @@ function flush_output(ctx::CuContext)
     end
 end
 
+# Synchronizing a stream or device also waits for the handlers of asynchronous hostcalls. That
+# is only done when asked for explicitly: operations that need the GPU to finish, like
+# copies, use `wait_for_stream` or `wait_for_device` instead. They may be performed while
+# holding a lock that a handler needs (e.g., that of `stdout`, when printing an array).
+
 function device_synchronize(; blocking::Bool=false, spin::Bool=true)
+    try
+        wait_for_device(; blocking, spin)
+    finally
+        # (also when a kernel failed, so that its output precedes the error)
+        handle_queued_hostcalls()
+    end
+    check_hostcall_exceptions()
+end
+
+function synchronize(stream::CuStream=stream(); blocking::Bool=false, spin::Bool=true)
+    try
+        wait_for_stream(stream; blocking, spin)
+    finally
+        handle_queued_hostcalls()
+    end
+    check_hostcall_exceptions()
+end
+
+function wait_for_device(; blocking::Bool=false, spin::Bool=true)
     ctx = context()
     if !blocking && use_nonblocking_synchronization && driver_version() >= v"12.5"
         # a context can't be polled, so it always has to be synchronized on a worker
@@ -161,7 +186,7 @@ function device_synchronize(; blocking::Bool=false, spin::Bool=true)
     check_exceptions()
 end
 
-function synchronize(stream::CuStream=stream(); blocking::Bool=false, spin::Bool=true)
+function wait_for_stream(stream::CuStream; blocking::Bool=false, spin::Bool=true)
     order = stream.order
     epoch = if order === nothing
         nothing

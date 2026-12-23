@@ -78,6 +78,8 @@ end
                                  blocks::CuDim=1, threads::CuDim=1, clustersize::CuDim=1,
                                  cooperative::Bool=false, dependent::Bool=false,
                                  shmem::Integer=0, stream::CuStream=stream())
+    f.hostcall && hostcall_launch()
+
     blockdim = CuDim3(blocks)
     threaddim = CuDim3(threads)
     clusterdim = CuDim3(clustersize)

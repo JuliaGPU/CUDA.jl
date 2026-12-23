@@ -123,6 +123,8 @@ end
 
 struct KernelState
     exception_info::ExceptionInfo
+    # the hostcall area of the context, for kernels that call host functions (null otherwise)
+    hostcall::HostcallClientPtr
     # the table of throw sites that the kernel reports exceptions with, see
     # `create_exceptions!`
     exception_sites::UInt32

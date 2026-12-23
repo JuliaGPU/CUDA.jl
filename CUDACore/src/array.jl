@@ -737,7 +737,7 @@ function Base.unsafe_copyto!(dest::DenseCuArray{T}, doffs,
         # reads from a snapshot of `src` (see `stage_host_memory`).
         if !in_capture(s) && (is_pinned(pointer(src, soffs)) ||
                               Base.isbitsunion(T) && is_pinned(typetagdata(src, soffs)))
-          synchronize(s)
+          wait_for_stream(s)
         end
       end
     end
