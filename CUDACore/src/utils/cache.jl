@@ -18,9 +18,9 @@ struct HandleOwner
     ctx::Any            # a `CuContext` or `nothing`, see `ReleaseAction`
 end
 
-struct HandleCache{K,V} <: Reclaimable
-    ctor
-    dtor
+struct HandleCache{K,V,C,D} <: Reclaimable
+    ctor::C
+    dtor::D
 
     active_handles::Set{Pair{K,V}}
     idle_handles::Dict{K,Vector{V}}
@@ -31,10 +31,10 @@ struct HandleCache{K,V} <: Reclaimable
     # how many handles may be active before collecting garbage to try and free some
     gc_threshold::Int
 
-    function HandleCache{K,V}(ctor, dtor; gc_threshold::Int=32) where {K,V}
-        return new{K,V}(ctor, dtor, Set{Pair{K,V}}(), Dict{K,Vector{V}}(),
-                        Dict{Pair{K,V},HandleOwner}(), ReentrantLock(),
-                        gc_threshold)
+    function HandleCache{K,V}(ctor::C, dtor::D; gc_threshold::Int=32) where {K,V,C,D}
+        return new{K,V,C,D}(ctor, dtor, Set{Pair{K,V}}(), Dict{K,Vector{V}}(),
+                            Dict{Pair{K,V},HandleOwner}(), ReentrantLock(),
+                            gc_threshold)
     end
 end
 
