@@ -597,6 +597,7 @@ end
                 i = Int(threadIdx().x)
                 out[i] = @hostcall triple(i)::Float64
                 @hostcall async=true count(i)
+                println($(VERSION >= v"1.11" ? "\"thread \"" : ":thread, ' '"), i)
                 return
             end
             const TT = Tuple{CuDeviceVector{Float64,CUDA.AS.Global}}
@@ -621,7 +622,7 @@ end
                               compiler_config(device()))
             res = GPUCompiler.cached_results(CUDACore.CUDACompilerResults, job)
             println("cached: ", res !== nothing && res.image !== nothing &&
-                                length(res.hostcall_targets) == 2)
+                                length(res.hostcall_targets) == 3)
             println("result: ", HostcallPrecompTest.run())
         """
         # (loading the package precompiles it in another process, so the kernel comes from
@@ -632,5 +633,7 @@ end
         # GPUCompiler's package-image cache is only available on Julia 1.11+.
         VERSION >= v"1.11" && @test occursin("cached: true", out)
         @test occursin("result: ([3.0, 6.0, 9.0, 12.0], 10)", out)
+        # String constants are known to the host again once the cached kernel is linked
+        @test all(i -> occursin("thread $i\n", out), 1:4)
     end
 end
