@@ -15,24 +15,7 @@ are listed as subsections of the minor release they belong to.
 
 ## v6.7 (unreleased)
 
-*Technically breaking changes*:
-
-- Requires KernelInterface 0.5 (and so KernelAbstractions 0.10.10). `KI.sub_group_size`
-  was removed: code that needs the warp width on the host gets it from
-  `KI.sub_group_sizes(CUDABackend())`, which returns `(32,)`, and requests it when compiling
-  a kernel, with `sub_group_size = 32`. Other widths throw an `ArgumentError`.
-
-
-## v6.6 (unreleased)
-
-CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
-CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28,
-GPUArrays 12.3, GPUCompiler 2.31 and GPUToolbox 3.10.
-
-The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
-cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
-versioning. Names that were inconsistent have been renamed, and the old names are
-deprecated (see *Deprecations* below).
+Requires GPUCompiler 2.31 and GPUToolbox 3.10.
 
 Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
 returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
@@ -47,25 +30,17 @@ passed to a kernel. The values are sent to the host and formatted there by
 Julia's own `print` and `show` methods, so `isbits` values, Symbols and String constants print
 as they do on the host. Kernels can pass String constants around, but not build Strings:
 `println("x = ", x)` instead of `println("x = $x")`. Printing Strings requires Julia 1.11
-or later. Unlike `@cuprintln`, which uses CUDA's `printf`, this doesn't make every synchronization slower once a kernel that prints
-has been loaded, and doesn't drop output when kernels print a lot
+or later. Unlike `@cuprintln`, which uses CUDA's `printf`, this doesn't make every
+synchronization slower once a kernel that prints has been loaded, and doesn't drop output
+when kernels print a lot
 ([#3665](https://github.com/JuliaGPU/CUDA.jl/pull/3665)).
 
 *Technically breaking changes*:
 
-- `svd`, `svd!`, `svdvals` and `svdvals!` of a `CuMatrix` default to QR iteration
-  (`alg=QRAlgorithm()`, cuSOLVER's `gesvd`) instead of the Jacobi method. QR iteration
-  is much faster in double precision (13-45x for `ComplexF64` matrices of size 512 to
-  1466 on an RTX 5080), and its singular vectors are closer to orthonormal. Results can
-  change: singular vectors can differ in phase and, for repeated or zero singular values,
-  in the basis they span. Pass `alg=JacobiAlgorithm()` for the old behavior. Batches of
-  matrices (3-D arrays) still use the Jacobi method.
-- cuSOLVER's SVD wrappers (`gesvd!`, `gesvdj!`, `gesvdjBatched!` and
-  `gesvdaStridedBatched!`, and so `svd` and `svdvals`) throw a `LAPACKException` when the
-  solver fails or does not converge, instead of returning inaccurate results or NaNs.
-  The default tolerance of the Jacobi wrappers is now `2*sqrt(max(m, n))*eps(real(T))`;
-  the old tolerance, `eps(real(T))`, was often unreachable for matrices with zero
-  singular values, making them several times slower. Pass `tol=eps(real(T))` for it.
+- Requires KernelInterface 0.5 (and so KernelAbstractions 0.10.10). `KI.sub_group_size`
+  was removed: code that needs the warp width on the host gets it from
+  `KI.sub_group_sizes(CUDABackend())`, which returns `(32,)`, and requests it when compiling
+  a kernel, with `sub_group_size = 32`. Other widths throw an `ArgumentError`.
 - `qr`, `lu` and `cholesky` of a `CuMatrix` with an element type cuSOLVER doesn't support
   convert it to `Float32` or `ComplexF32` (or a wider type it promotes to), like `\` and
   `svd` already did. `Float16` and `ComplexF16` matrices can now be factorized, and
@@ -75,13 +50,6 @@ has been loaded, and doesn't drop output when kernels print a lot
 - `A \ B` and `inv(A)` with a square `CuMatrix` `A`, or a `Symmetric` one, throw a
   `SingularException` when the factorization finds an exactly zero pivot, like
   LinearAlgebra, instead of returning `NaN` or `Inf` values.
-- With CUDA 13.4 or later, `CUDA.@metrics` locks the GPU's clocks to their base frequency
-  and flushes caches before every replay pass, like Nsight Compute, so results are
-  repeatable but differ from before. The `clock_control` and `cache_control` keywords
-  select other behavior.
-- In `@cuda`, writing `launch`, `dynamic` or `backend` more than once is an error, and
-  launch keywords combined with `launch=false` are reported when the kernel is launched
-  rather than when the macro is expanded (see the splatting feature below).
 - The `WMMA.llvm_wmma_load_d_*` functions are removed. They wrapped LLVM intrinsics that
   don't exist, so calling them could not compile. Unsupported combinations of arguments to
   WMMA's CUDA C-like API throw an `ArgumentError` naming the operation, and fail to
@@ -93,12 +61,6 @@ has been loaded, and doesn't drop output when kernels print a lot
 
 - Extra command-line flags for `ptxas` can be passed with `@cuda ptxas_flags=...`, or
   for every kernel with CUDACore's `ptxas_flags` preference.
-- Kernels can be compiled with NVIDIA's libNVVM instead of LLVM's NVPTX back-end, with
-  `@cuda codegen=:nvvm` or CUDACore's `codegen` preference. This is experimental and
-  requires CUDA 13.5.
-- `@cuda rdc=true` (also for `cufunction` and `CUDABackend`) compiles relocatable device
-  code, like `nvcc -rdc=true`, which can avoid register spills in large kernels.
-- `@cuda` accepts splatted keyword arguments, e.g. `@cuda blocks=n config... kernel(a)`.
 - WMMA supports `Float64` matrices with the shape 8×8×4 on devices of compute capability
   8.0 or higher, and `WMMA.mma` takes a rounding mode for them (`RoundNearest`,
   `RoundToZero`, `RoundDown` or `RoundUp`), e.g. to bound the exact result of a matrix
@@ -120,14 +82,6 @@ has been loaded, and doesn't drop output when kernels print a lot
 - `CUDA.prmt` exposes PTX's `prmt` instruction. Unlike `byte_perm`, its selector can
   replicate the sign of a byte, e.g. to sign-extend packed 8-bit values
   ([#1424](https://github.com/JuliaGPU/CUDA.jl/issues/1424)).
-- cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
-  `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
-  ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a
-  Blackwell or newer GPU; elsewhere the broadcasts run separately.
-- `CUDA.set_runtime_version!(:none)` configures an environment to use no CUDA toolkit, so
-  that JLLs with CPU builds use those.
-- Kernel launches no longer allocate on the host on Julia 1.12 and later, so code that
-  launches many kernels no longer builds up garbage.
 - Kernels that index a tuple or struct argument with a run-time value, or (from compute
   capability 7.0 and PTX ISA 7.7) pass it to a function that isn't inlined, read it where
   it is passed instead of copying it to every thread's stack first, when they only read
@@ -138,6 +92,92 @@ has been loaded, and doesn't drop output when kernels print a lot
   instead of one (NVPTX_LLVM_Backend_jll 23.1.2+5): updating a 256-byte struct 1,000 times
   runs 7x faster (17.8 ms to 2.4 ms on an RTX 5080,
   [#3706](https://github.com/JuliaGPU/CUDA.jl/pull/3706)).
+- cuSOLVER's SVD and eigenvalue wrappers (`gesvd!`, `gesvdp!`, `gesvdr!`, `gesvdj!`,
+  `gesvdjBatched!`, `syevd!`, `geev!`) accept preallocated outputs, as in
+  `gesvd!(A, S, U, Vᴴ)` and `syevd!(A, W, V)`, choosing what to compute from their sizes.
+  They return their outputs in the order of the allocating methods, except that the SVDs
+  always return `Vᴴ`, where the allocating `gesvdj!`, `gesvdp!`, `gesvdr!` and
+  `gesvdjBatched!` return `V`. `geev!(A, W, VL, VR)` can return complex eigenvectors for a
+  real matrix. The new `syevj!` wraps the Jacobi eigenvalue solver.
+- `randexp` in kernels is faster: 30% lower kernel time in a benchmark on an RTX 5080.
+
+*Bug fixes*:
+
+- Peer GPUs can again access CUDA.jl's device memory pools on driver 620 or newer
+  with CUDA driver API 13.5 or newer. This avoids staging copies through host memory
+  on supported systems. CUDA.jl uses NVML to check the installed driver version.
+- cuDNN handles created after `CUDA.reclaim()` reuse the execution plans of the handles it
+  destroyed. Every operation used to rebuild its plan afterwards, and convolutions re-ran
+  their autotuning ([#3573](https://github.com/JuliaGPU/CUDA.jl/issues/3573)).
+- Tasks that start using CUDA at the same time no longer fail with
+  `ERROR_INVALID_CONTEXT` ([#3691](https://github.com/JuliaGPU/CUDA.jl/issues/3691)).
+- `CuDeviceArray`, `CuStaticSharedArray` and `CuDynamicSharedArray` accept dimensions of
+  unsigned integer types, so e.g. `KA.@localmem T 0x1` no longer fails to compile
+  ([#2846](https://github.com/JuliaGPU/CUDA.jl/issues/2846)).
+- Reflection (`CUDA.code_*`, the `@device_code_*` macros and `CUDA.return_type`) uses
+  the same compiler world as kernel launches, the one CUDA.jl was initialized in, so it
+  shows the code that launches run even when methods were added to the compiler later.
+  It no longer recompiles compiler code that packages loaded after CUDA.jl invalidate,
+  and `CUDA.code_llvm` and `CUDA.code_ptx` can print to `IO` types defined after loading
+  CUDA.jl. When working on the compiler with Revise, call
+  `GPUCompiler.unfreeze_compiler!()` for changes to apply to later compilations.
+
+*Minor changes*:
+
+- NVML.jl can now be used independently of CUDACore. Both packages share the
+  `name` and `uuid` functions, so existing calls work with either kind of device.
+
+
+## v6.6 (December 2026)
+
+CUDA.jl now supports CUDA 13.5, which becomes the default toolkit on systems with a
+CUDA 13 driver, and cuDNN 9.28. Requires CUDA_Runtime_jll 0.26.1, CUDNN_jll 9.28 and
+GPUArrays 12.3.
+
+The wrappers of cuBLAS, cuSOLVER, cuSPARSE, cuFFT, cuRAND, cuTENSOR, cuTensorNet,
+cuStateVec, CUPTI and NVML are now documented public API, covered by semantic
+versioning. Names that were inconsistent have been renamed, and the old names are
+deprecated (see *Deprecations* below).
+
+*Technically breaking changes*:
+
+- `svd`, `svd!`, `svdvals` and `svdvals!` of a `CuMatrix` default to QR iteration
+  (`alg=QRAlgorithm()`, cuSOLVER's `gesvd`) instead of the Jacobi method. QR iteration
+  is much faster in double precision (13-45x for `ComplexF64` matrices of size 512 to
+  1466 on an RTX 5080), and its singular vectors are closer to orthonormal. Results can
+  change: singular vectors can differ in phase and, for repeated or zero singular values,
+  in the basis they span. Pass `alg=JacobiAlgorithm()` for the old behavior. Batches of
+  matrices (3-D arrays) still use the Jacobi method.
+- cuSOLVER's SVD wrappers (`gesvd!`, `gesvdj!`, `gesvdjBatched!` and
+  `gesvdaStridedBatched!`, and so `svd` and `svdvals`) throw a `LAPACKException` when the
+  solver fails or does not converge, instead of returning inaccurate results or NaNs.
+  The default tolerance of the Jacobi wrappers is now `2*sqrt(max(m, n))*eps(real(T))`;
+  the old tolerance, `eps(real(T))`, was often unreachable for matrices with zero
+  singular values, making them several times slower. Pass `tol=eps(real(T))` for it.
+- With CUDA 13.4 or later, `CUDA.@metrics` locks the GPU's clocks to their base frequency
+  and flushes caches before every replay pass, like Nsight Compute, so results are
+  repeatable but differ from before. The `clock_control` and `cache_control` keywords
+  select other behavior.
+- In `@cuda`, writing `launch`, `dynamic` or `backend` more than once is an error, and
+  launch keywords combined with `launch=false` are reported when the kernel is launched
+  rather than when the macro is expanded (see the splatting feature below).
+
+*New features*:
+
+- Kernels can be compiled with NVIDIA's libNVVM instead of LLVM's NVPTX back-end, with
+  `@cuda codegen=:nvvm` or CUDACore's `codegen` preference. This is experimental and
+  requires CUDA 13.5.
+- `@cuda rdc=true` (also for `cufunction` and `CUDABackend`) compiles relocatable device
+  code, like `nvcc -rdc=true`, which can avoid register spills in large kernels.
+- `@cuda` accepts splatted keyword arguments, e.g. `@cuda blocks=n config... kernel(a)`.
+- cuFFT fuses broadcasts into transforms written with LazyArrays' `@~`, e.g.
+  `abs2.(@~ p * (w .* x))` windows, transforms and squares in a single pass
+  ([#75](https://github.com/JuliaGPU/CUDA.jl/issues/75)). This requires CUDA 13.5 and a
+  Blackwell or newer GPU; elsewhere the broadcasts run separately.
+- `CUDA.set_runtime_version!(:none)` configures an environment to use no CUDA toolkit, so
+  that JLLs with CPU builds use those.
+- Kernel launches no longer allocate on the host on Julia 1.12 and later, so code that
+  launches many kernels no longer builds up garbage.
 - `CUDA.@time` and `CUDA.@timed` report the kernels compiled and the synchronizations with
   the GPU, so tests can check that a warm call doesn't compile or wait.
 - `CUDA.@profile` reports how long every GPU was busy and idle, and
@@ -161,13 +201,6 @@ has been loaded, and doesn't drop output when kernels print a lot
 - cuSOLVER uses the 64-bit generic API where available, making `gesvd!` (and
   `svd(A; alg=QRAlgorithm())`) 2-3x faster for large matrices. `getrf!` and `getrs!`
   accept 64-bit pivots.
-- cuSOLVER's SVD and eigenvalue wrappers (`gesvd!`, `gesvdp!`, `gesvdr!`, `gesvdj!`,
-  `gesvdjBatched!`, `syevd!`, `geev!`) accept preallocated outputs, as in
-  `gesvd!(A, S, U, Vᴴ)` and `syevd!(A, W, V)`, choosing what to compute from their sizes.
-  They return their outputs in the order of the allocating methods, except that the SVDs
-  always return `Vᴴ`, where the allocating `gesvdj!`, `gesvdp!`, `gesvdr!` and
-  `gesvdjBatched!` return `V`. `geev!(A, W, VL, VR)` can return complex eigenvectors for a
-  real matrix. The new `syevj!` wraps the Jacobi eigenvalue solver.
 - `svd` and `svdvals` of `Hermitian` and `Symmetric` matrices, and `Givens` rotations of
   `CuArray`s, run on the GPU instead of falling back to scalar code, and
   `svd(A; alg=QRAlgorithm())` supports wide matrices.
@@ -180,7 +213,6 @@ has been loaded, and doesn't drop output when kernels print a lot
 - Copying a strided block between an `Array` and a `CuArray` with
   `copyto!(dest, Rdest, src, Rsrc)` uses a single 3-D transfer.
 - cuSPARSE's `mv!`, and so `A * x`, supports BSR matrices with every cuSPARSE version.
-- `randexp` in kernels is faster: 30% lower kernel time in a benchmark on an RTX 5080.
 - Precompilation covers more: the first synchronization that waits for the GPU no longer
   compiles code (about 250 ms), and on Julia 1.12 and 1.13, kernels that use `x^n`,
   textures or some `randn` methods are no longer recompiled in every session.
@@ -195,9 +227,6 @@ has been loaded, and doesn't drop output when kernels print a lot
   ([#3596](https://github.com/JuliaGPU/CUDA.jl/issues/3596)).
 - Unified memory is no longer allocated from a CUDA managed memory pool, which on driver
   615 (CUDA 13.4) could lose data that the CPU wrote.
-- Peer GPUs can again access CUDA.jl's device memory pools on driver 620 or newer
-  with CUDA driver API 13.5 or newer. This avoids staging copies through host memory
-  on supported systems. CUDA.jl uses NVML to check the installed driver version.
 - LinearAlgebra's products, triangular operations and BLAS 1 functions of `CuArray`s now
   use GPUArrays' BLAS dispatch: `false` is a strong zero in `mul!`, `rmul!`, `axpby!`
   and `rotate!`, and `dot` of adjoints is correct. Views that cuBLAS can't address use
@@ -217,11 +246,6 @@ has been loaded, and doesn't drop output when kernels print a lot
   could hang in sandboxed containers
   ([#3592](https://github.com/JuliaGPU/CUDA.jl/issues/3592)).
 - `synchronize(ctx)` synchronizes `ctx` rather than the task's current context.
-- cuDNN handles created after `CUDA.reclaim()` reuse the execution plans of the handles it
-  destroyed. Every operation used to rebuild its plan afterwards, and convolutions re-ran
-  their autotuning ([#3573](https://github.com/JuliaGPU/CUDA.jl/issues/3573)).
-- Tasks that start using CUDA at the same time no longer fail with
-  `ERROR_INVALID_CONTEXT` ([#3691](https://github.com/JuliaGPU/CUDA.jl/issues/3691)).
 - A failure of an earlier kernel is reported as such, instead of as a failure to load
   the next kernel's image.
 - `CUDA.@profile` no longer deadlocks with NVTX.jl's GC hooks, and finalizers run during
@@ -237,16 +261,6 @@ has been loaded, and doesn't drop output when kernels print a lot
   `synchronize` and `unsafe_wrap` are fixed.
 - Graph capture rejects views and reinterpretations of arrays from `GPUArrays.@cached`,
   as it already did for the cached arrays themselves.
-- `CuDeviceArray`, `CuStaticSharedArray` and `CuDynamicSharedArray` accept dimensions of
-  unsigned integer types, so e.g. `KA.@localmem T 0x1` no longer fails to compile
-  ([#2846](https://github.com/JuliaGPU/CUDA.jl/issues/2846)).
-- Reflection (`CUDA.code_*`, the `@device_code_*` macros and `CUDA.return_type`) uses
-  the same compiler world as kernel launches, the one CUDA.jl was initialized in, so it
-  shows the code that launches run even when methods were added to the compiler later.
-  It no longer recompiles compiler code that packages loaded after CUDA.jl invalidate,
-  and `CUDA.code_llvm` and `CUDA.code_ptx` can print to `IO` types defined after loading
-  CUDA.jl. When working on the compiler with Revise, call
-  `GPUCompiler.unfreeze_compiler!()` for changes to apply to later compilations.
 
 *Minor changes*:
 
@@ -255,8 +269,6 @@ has been loaded, and doesn't drop output when kernels print a lot
   has a device stack trace at debug level 2. Running out of the device heap is reported
   as an `OutOfMemoryError`.
 - `CUBLASError` uses cuBLAS's own status names and descriptions.
-- NVML.jl can now be used independently of CUDACore. Both packages share the
-  `name` and `uuid` functions, so existing calls work with either kind of device.
 
 *Deprecations*:
 
