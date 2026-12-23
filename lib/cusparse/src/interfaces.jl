@@ -393,7 +393,7 @@ end
 function Base._one(unit::Tv, A::CuSparseMatrixBSR{<:Any,Ti}) where {Tv,Ti}
     size(A, 1) == size(A, 2) || throw(DimensionMismatch("multiplicative identity only defined for square matrices"))
     n = size(A, 1)
-    b = A.blockDim
+    b = Int(A.blockDim)
     mb = cld(n, b)
 
     # a diagonal block for every block row
