@@ -113,8 +113,9 @@ synchronize_completed(event::CuEvent) =
 
 # polling a stream doesn't flush the output of its kernels (from `printf`), as synchronizing
 # does. synchronizing it anyway would wait for work submitted since, so flush otherwise.
+# that costs more than polling does, so only do it when there can be output.
 synchronize_completed(stream::CuStream) =
-    flush_output(stream.ctx === nothing ? context() : stream.ctx)
+    printf_loaded[] ? flush_output(stream.ctx === nothing ? context() : stream.ctx) : SUCCESS
 
 # synchronizing an event that was never recorded flushes kernel output without waiting for
 # any work, so each context keeps one around that is never recorded. that's also allowed

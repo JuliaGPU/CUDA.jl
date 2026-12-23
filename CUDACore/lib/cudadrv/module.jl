@@ -39,6 +39,22 @@ function checked_cuModuleLoadDataEx(_module, image, numOptions, options, optionV
     return
 end
 
+# whether a module that can print using CUDA's `printf` has been loaded, in which case
+# synchronizing has to flush its output (see `synchronize_completed`). never reset, as output
+# can outlive the module. modules that aren't loaded or wrapped as a `CuModule`, e.g. by a
+# library, aren't covered: their output may only appear at the next launch or blocking
+# synchronization.
+const printf_loaded = Threads.Atomic{Bool}(false)
+
+# the symbol table of a CUBIN, which is what kernels are compiled to, names the functions that
+# print. other images aren't inspected (FATBINs can be compressed), but assumed to print.
+function can_print(image::AbstractVector{UInt8})
+    contains(needle) = findfirst(codeunits(needle), image) !== nothing
+    is_cubin = length(image) >= 4 && view(image, 1:4) == codeunits("\x7fELF")
+    return !is_cubin || contains("vprintf") || contains("__assertfail")
+end
+can_print(image::AbstractString) = can_print(codeunits(image))
+can_print(@nospecialize(image)) = true
 
 """
     CuModule(data, options::Dict{CUjit_option,Any})
@@ -58,6 +74,8 @@ mutable struct CuModule
 
     function CuModule(data, options::Dict{CUjit_option,Any}=Dict{CUjit_option,Any}())
         handle_ref = Ref{CUmodule}()
+
+        printf_loaded[] || !can_print(data) || (printf_loaded[] = true)
 
         options[JIT_ERROR_LOG_BUFFER] = Vector{UInt8}(undef, 1024*1024)
         if isdebug()
@@ -104,6 +122,7 @@ mutable struct CuModule
 
     global function Base.unsafe_wrap(::Type{CuModule}, handle::CUmodule; ctx::CuContext,
                                      own::Bool=false)
+        printf_loaded[] = true  # can't tell
         obj = new(handle, ctx, own)
         own && resource_finalizer(unsafe_unload!, obj; ctx)
         return obj

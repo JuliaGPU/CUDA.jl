@@ -126,6 +126,10 @@ when kernels print a lot
 
 - NVML.jl can now be used independently of CUDACore. Both packages share the
   `name` and `uuid` functions, so existing calls work with either kind of device.
+- `synchronize()` of an idle stream takes about half the time, as it only flushes the output
+  of CUDA's `printf` once a module that may use it (e.g., a kernel with `@cuprintf`) has been
+  loaded. Output from kernels in modules that aren't loaded or wrapped as a `CuModule`, but
+  e.g. by a library, may appear later, at the next launch or `synchronize(blocking=true)`.
 
 
 ## v6.6 (December 2026)
