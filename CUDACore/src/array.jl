@@ -592,7 +592,7 @@ function check_alignment(a::DenseCuArray{T}, ptr) where {T}
   end
 end
 @noinline alignment_error(T, ptr, align) =
-  throw(ArgumentError("cannot use a $T array at $ptr in a kernel, which requires $align-byte alignment. Such arrays result from `reinterpret`ing a view that doesn't start at a multiple of the alignment, or from `unsafe_wrap`ping a less-aligned pointer; use `copy` to get an aligned array."))
+  throw(ArgumentError("cannot use a $T array at address $(repr(UInt(ptr))) in a kernel, which requires $align-byte alignment. Such arrays result from `reinterpret`ing a view that doesn't start at a multiple of the alignment, or from `unsafe_wrap`ping a less-aligned pointer; use `copy` to get an aligned array."))
 
 
 ## synchronization
