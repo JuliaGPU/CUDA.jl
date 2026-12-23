@@ -180,7 +180,7 @@ function __unpin(ptr::Ptr, ctx::CuContext)
 
     mem = Base.@lock pin_lock begin
         entry = get(__pinned_memory, key, nothing)
-        @assert entry !== nothing "Cannot unpin unmanaged pointer $ptr."
+        @assert entry !== nothing "Cannot unpin unmanaged pointer $(repr(UInt(ptr)))."
         registered, pin_count = entry
         if pin_count > 1
             __pinned_memory[key] = (registered, pin_count - 1)
