@@ -343,6 +343,147 @@ function EnzymeCore.EnzymeRules.reverse(config, ofn::EnzymeCore.Annotation{CUDAC
     return ntuple(_ -> nothing, Val(N))
 end
 
+
+### kernel calls
+
+# `KernelCall`, `kernel_compile` and `kernel_launch` split a launch in steps, so neither
+# rule above sees it. Constructing the call converts the arguments with the same
+# bookkeeping as `@cuda`, so give it a rule that keeps Enzyme out of that, and whose shadow
+# is the call converted from the shadows of the host arguments.
+#
+# The launch rule recovers the activity of each argument from the call and its shadow.
+# An argument that refers to memory, like an array or a device array, is constant when it
+# is its own shadow, as Enzyme marks constant memory with runtime activity. Any other
+# argument is plain data, like a scalar, and has its tangent in the shadow, which is zero
+# when it is constant. A shadow call built some other way has to follow the same
+# conventions.
+
+refers_to_memory(::Type{T}) where {T} =
+    !isbitstype(T) || T <: Union{Ptr, Core.LLVMPtr, CuPtr} || any(refers_to_memory, fieldtypes(T))
+
+passed_by_value(x) = !refers_to_memory(typeof(x))
+
+@inline constant_shadow(x) = passed_by_value(x) ? EnzymeCore.make_zero(x) : x
+
+# the shadow of a mixed-activity value, like a call holding a scalar in reverse mode, is
+# boxed in a `Ref`. as for `cudaconvert`, the kernel launch differentiates the memory such a
+# value refers to, not its active fields.
+@inline unboxed_shadow(config, x::Union{MixedDuplicated, BatchMixedDuplicated}, i) =
+    shadow_lane(config, x, i)[]
+@inline unboxed_shadow(config, x, i) = shadow_lane(config, x, i)
+
+@inline shadow_argument(config, arg::Union{Const, Active}, i) = constant_shadow(arg.val)
+@inline shadow_argument(config, arg, i) = unboxed_shadow(config, arg, i)
+
+@inline function shadow_call(config, call::C, f, args, i; kwargs...) where {C}
+    shadow_args = map(arg -> shadow_argument(config, arg, i), args)
+    return CUDACore.KernelCall(f.val, shadow_args...; kwargs...)::C
+end
+
+function EnzymeCore.EnzymeRules.forward(config, ofn::Const{<:Type{CUDACore.KernelCall}},
+                                        ::Type{RT}, f::EnzymeCore.Annotation,
+                                        args::Vararg{EnzymeCore.Annotation, N};
+                                        kwargs...) where {RT, N}
+    call = ofn.val(f.val, map(arg -> arg.val, args)...; kwargs...)
+    forward_return(config, () -> call, i -> shadow_call(config, call, f, args, i; kwargs...))
+end
+
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{<:Type{CUDACore.KernelCall}},
+                                                 ::Type{RT}, f::EnzymeCore.Annotation,
+                                                 args::Vararg{EnzymeCore.Annotation, N};
+                                                 kwargs...) where {RT, N}
+    call = ofn.val(f.val, map(arg -> arg.val, args)...; kwargs...)
+    augmented_return(config, RT, () -> call,
+                     i -> shadow_call(config, call, f, args, i; kwargs...))
+end
+
+function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CUDACore.KernelCall}},
+                                        ::Type{RT}, tape, f::EnzymeCore.Annotation,
+                                        args::Vararg{EnzymeCore.Annotation, N};
+                                        kwargs...) where {RT, N}
+    # like the kernel launch rules, return no adjoint for the arguments: in reverse mode,
+    # gradients only flow through the memory the arguments refer to
+    return (nothing, map(arg -> arg isa Active ? EnzymeCore.make_zero(arg.val) : nothing, args)...)
+end
+
+# the annotated host arguments of a call, recovered from the call and its shadow. in reverse
+# mode, an argument passed by value is constant, as the kernel rules do not return adjoints
+# for arguments.
+@inline function call_arguments(config, call::EnzymeCore.Annotation{<:CUDACore.KernelCall{B,F,A}},
+                                ::Val{forward}) where {B,F,A,forward}
+    ntuple(Val(fieldcount(A))) do j
+        Base.@_inline_meta
+        primal = call.val.source.arguments[j]
+        call isa Const && return Const(primal)
+        width = EnzymeRules.width(config)
+        shadows = ntuple(i -> unboxed_shadow(config, call, i).source.arguments[j], Val(width))
+        constant = if passed_by_value(primal)
+            !forward
+        else
+            all(shadow -> shadow === primal, shadows)
+        end
+        if constant
+            Const(primal)
+        elseif width == 1
+            Duplicated(primal, shadows[1])
+        else
+            BatchDuplicated(primal, shadows)
+        end
+    end
+end
+
+# `overwritten(config)` covers `(kernel_launch, kernel, call)`, whereas the meta-kernels
+# differentiate `f(args...)` with the callable and arguments of the call. like the
+# `HostKernel` rules, which pass on what Enzyme reports for each host argument, take what it
+# reports for the call for each of them.
+@inline function call_overwritten(config, ::Val{N}) where {N}
+    ow = EnzymeRules.overwritten(config)[3]
+    return ntuple(_ -> ow, Val(N + 1))
+end
+
+# The meta-kernels are compiled for the host callable and arguments of the call, with the
+# default compiler options, like those of the `HostKernel` rules. `kernel_launch` launches the
+# callable of the kernel, and converts the arguments of the call to the signature the kernel
+# was compiled for, so reject a call that does not match the kernel. As the meta-kernels
+# convert the host arguments again, they see host state that changed after the call was
+# constructed, like a `Ref` that was assigned to in between.
+function check_call(kernel::CUDACore.HostKernel{F,TT}, call::CUDACore.KernelCall) where {F,TT}
+    if call.f !== kernel.f || CUDACore.argument_types(call.arguments) != TT
+        throw(ArgumentError("Enzyme cannot differentiate the launch of a kernel with a call that it was not compiled for"))
+    end
+end
+
+function EnzymeCore.EnzymeRules.forward(config, ofn::Const{typeof(CUDACore.kernel_launch)},
+                                        ::Type{RT}, kernel::EnzymeCore.Annotation{<:CUDACore.HostKernel},
+                                        call::EnzymeCore.Annotation{<:CUDACore.KernelCall};
+                                        kwargs...) where {RT}
+    check_call(kernel.val, call.val)
+    forward_launch(config, call.val.source.f, (; kwargs...), (;),
+                   call_arguments(config, call, Val(true))...)
+    return forward_return(config, () -> nothing, _ -> nothing)
+end
+
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{typeof(CUDACore.kernel_launch)},
+                                                 ::Type{RT}, kernel::EnzymeCore.Annotation{<:CUDACore.HostKernel},
+                                                 call::EnzymeCore.Annotation{<:CUDACore.KernelCall{B,F,A}};
+                                                 kwargs...) where {RT, B, F, A}
+    check_call(kernel.val, call.val)
+    subtape = augmented_launch(config, call.val.source.f,
+                               Val(call_overwritten(config, Val(fieldcount(A)))),
+                               (; kwargs...), (;), call_arguments(config, call, Val(false))...)
+    return augmented_return(config, RT, () -> nothing, _ -> nothing, subtape)
+end
+
+function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{typeof(CUDACore.kernel_launch)},
+                                        ::Type{RT}, subtape,
+                                        kernel::EnzymeCore.Annotation{<:CUDACore.HostKernel},
+                                        call::EnzymeCore.Annotation{<:CUDACore.KernelCall{B,F,A}};
+                                        kwargs...) where {RT, B, F, A}
+    reverse_launch(config, call.val.source.f, Val(call_overwritten(config, Val(fieldcount(A)))),
+                   subtape, (; kwargs...), (;), call_arguments(config, call, Val(false))...)
+    return (nothing, nothing)
+end
+
 function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{<:Type{CT}}, ::Type{RT}, uval::EnzymeCore.Annotation{UndefInitializer}, args...) where {CT <: CuArray, RT}
     primargs = map(arg -> arg.val, args)
     augmented_return(config, RT, () -> ofn.val(uval.val, primargs...)::CT,
