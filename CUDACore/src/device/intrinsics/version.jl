@@ -9,20 +9,33 @@ export compute_capability, ptx_isa_version, target_feature_set
     ArchFeatures     = 2
 end
 
-for var in ["sm_major", "sm_minor", "sm_features", "ptx_major", "ptx_minor"]
-    @eval @device_function @inline $(Symbol(var))() =
+@device_function @inline sm_features() =
+    Base.llvmcall(
+        ("""@sm_features = external global i32
+            define i32 @entry() #0 {
+                %val = load i32, i32* @sm_features
+                ret i32 %val
+            }
+            attributes #0 = { alwaysinline }
+         """, "entry"), UInt32, Tuple{})
+
+# Read both components in one `llvmcall`. With one each, functions that check both versions
+# would exceed Julia's inlining threshold.
+for (fn, var) in ((:compute_capability, "sm"), (:ptx_isa_version, "ptx"))
+    @eval @device_function @inline $fn() =
         Base.llvmcall(
-            $("""@$var = external global i32
-                 define i32 @entry() #0 {
-                     %val = load i32, i32* @$var
-                     ret i32 %val
+            $("""@$(var)_major = external global i32
+                 @$(var)_minor = external global i32
+                 define [2 x i32] @entry() #0 {
+                     %major = load i32, i32* @$(var)_major
+                     %minor = load i32, i32* @$(var)_minor
+                     %partial = insertvalue [2 x i32] undef, i32 %major, 0
+                     %version = insertvalue [2 x i32] %partial, i32 %minor, 1
+                     ret [2 x i32] %version
                  }
                  attributes #0 = { alwaysinline }
-            """, "entry"), UInt32, Tuple{})
+            """, "entry"), SimpleVersion, Tuple{})
 end
-
-@device_function @inline compute_capability() = SimpleVersion(sm_major(), sm_minor())
-@device_function @inline ptx_isa_version() = SimpleVersion(ptx_major(), ptx_minor())
 
 for cap in (sv"6.1", sv"7.0", sv"7.2", sv"8.0", sv"9.0")
     local requirement = Symbol("require_sm_", cap.major, cap.minor)
