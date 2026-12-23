@@ -148,6 +148,28 @@ end
     end
 end
 
+@testset "BSR triangular solves with a zero on the diagonal" begin
+    S = sparse(ones(4, 4))
+    nonzeros(S) .= vec(triu(ones(4, 4)) + 3I)
+    S.nzval[11] = 0     # keeps the entry at (3, 3)
+    A = CuSparseMatrixBSR(CuSparseMatrixCSR(S), 2)
+    x = CuArray(ones(4))
+    X = CuArray(ones(4, 2))
+    @test_throws "zero pivot" cuSPARSE.sv2('N', 'U', 'N', A, x)
+    @test_throws "zero pivot" cuSPARSE.sm2('N', 'N', 'U', 'N', A, X)
+    # a unit diagonal is not read
+    T = UnitUpperTriangular(Array(S))
+    @test Array(cuSPARSE.sv2('N', 'U', 'U', A, x)) ≈ T \ ones(4)
+    @test Array(cuSPARSE.sm2('N', 'N', 'U', 'U', A, X)) ≈ T \ ones(4, 2)
+
+    # a missing block is found before the right-hand side is overwritten
+    A = CuSparseMatrixBSR(CuSparseMatrixCSR(sparse([1.0 1 1 1; 0 1 1 1; 0 0 0 0; 0 0 0 0])), 2)
+    @test_throws "zero pivot" cuSPARSE.sv2!('N', 'U', 'N', 1, A, x)
+    @test_throws "zero pivot" cuSPARSE.sm2!('N', 'N', 'U', 'N', 1, A, X)
+    @test Array(x) == ones(4)
+    @test Array(X) == ones(4, 2)
+end
+
 @testset "Triangular solves with partial blocks" begin
     # cuSPARSE solves for whole blocks, so would access X out of bounds
     A = CuSparseMatrixBSR(CuSparseMatrixCSR(sparse(triu(rand(5, 5)) + I)), 2)

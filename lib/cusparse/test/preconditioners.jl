@@ -67,6 +67,19 @@ end
     end
 end
 
+@testset "$f with a zero pivot" for f in (ic02, ilu02)
+    # all entries are stored, and eliminating the first or third column makes the next
+    # pivot zero, which doesn't affect other entries when it is the last one
+    for M in ([1 1 0 0; 1 1 0 0; 0 0 2 0; 0 0 0 2], [2 0 0 0; 0 2 0 0; 0 0 1 1; 0 0 1 1])
+        S = sparse(ones(4, 4))
+        nonzeros(S) .= vec(M)
+        csr = CuSparseMatrixCSR(S)
+        for A in (csr, CuSparseMatrixCSC(S), CuSparseMatrixBSR(csr, 2))
+            @test_throws "zero pivot" f(A)
+        end
+    end
+end
+
 @testset "$f with partial blocks" for f in (ic02!, ilu02!)
     A = CuSparseMatrixBSR(CuSparseMatrixCSR(sparse(ones(5, 5) + 5I)), 2)
     @test_throws ArgumentError f(A)

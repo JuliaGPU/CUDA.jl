@@ -76,14 +76,12 @@ for (bname,aname,sname,elty) in ((:cusparseScsric02_bufferSize, :cusparseScsric0
                 $aname(handle(), m, nnz(A), desc,
                         nonzeros(A), A.rowPtr, A.colVal, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
-                posit = Ref{Cint}(1)
-                cusparseXcsric02_zeroPivot(handle(), info, posit)
-                if posit[] >= 0
-                    error("Structural/numerical zero in A at ($(posit[]),$(posit[])))")
-                end
+                # these throw on a zero pivot; numerical ones are only found by the factorization
+                cusparseXcsric02_zeroPivot(handle(), info, Ref{Cint}())
                 $sname(handle(), m, nnz(A),
                         desc, nonzeros(A), A.rowPtr, A.colVal, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                cusparseXcsric02_zeroPivot(handle(), info, Ref{Cint}())
             end
             A
         end
@@ -114,14 +112,12 @@ for (bname,aname,sname,elty) in ((:cusparseScsric02_bufferSize, :cusparseScsric0
                 $aname(handle(), m, nnz(A), desc,
                         nonzeros(A), A.colPtr, rowvals(A), info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
-                posit = Ref{Cint}(1)
-                cusparseXcsric02_zeroPivot(handle(), info, posit)
-                if posit[] >= 0
-                    error("Structural/numerical zero in A at ($(posit[]),$(posit[])))")
-                end
+                # these throw on a zero pivot; numerical ones are only found by the factorization
+                cusparseXcsric02_zeroPivot(handle(), info, Ref{Cint}())
                 $sname(handle(), m, nnz(A),
                         desc, nonzeros(A), A.colPtr, rowvals(A), info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                cusparseXcsric02_zeroPivot(handle(), info, Ref{Cint}())
             end
             A
         end
@@ -153,14 +149,12 @@ for (bname,aname,sname,elty) in ((:cusparseScsrilu02_bufferSize, :cusparseScsril
                 $aname(handle(), m, nnz(A), desc,
                         nonzeros(A), A.rowPtr, A.colVal, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
-                posit = Ref{Cint}(1)
-                cusparseXcsrilu02_zeroPivot(handle(), info, posit)
-                if posit[] >= 0
-                    error("Structural zero in A at ($(posit[]),$(posit[])))")
-                end
+                # these throw on a zero pivot; numerical ones are only found by the factorization
+                cusparseXcsrilu02_zeroPivot(handle(), info, Ref{Cint}())
                 $sname(handle(), m, nnz(A),
                         desc, nonzeros(A), A.rowPtr, A.colVal, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                cusparseXcsrilu02_zeroPivot(handle(), info, Ref{Cint}())
             end
             A
         end
@@ -192,14 +186,12 @@ for (bname,aname,sname,elty) in ((:cusparseScsrilu02_bufferSize, :cusparseScsril
                 $aname(handle(), m, nnz(A), desc,
                         nonzeros(A), A.colPtr, rowvals(A), info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
-                posit = Ref{Cint}(1)
-                cusparseXcsrilu02_zeroPivot(handle(), info, posit)
-                if posit[] >= 0
-                    error("Structural zero in A at ($(posit[]),$(posit[])))")
-                end
+                # these throw on a zero pivot; numerical ones are only found by the factorization
+                cusparseXcsrilu02_zeroPivot(handle(), info, Ref{Cint}())
                 $sname(handle(), m, nnz(A),
                         desc, nonzeros(A), A.colPtr, rowvals(A), info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                cusparseXcsrilu02_zeroPivot(handle(), info, Ref{Cint}())
             end
             A
         end
@@ -232,14 +224,12 @@ for (bname,aname,sname,elty) in ((:cusparseSbsric02_bufferSize, :cusparseSbsric0
                 $aname(handle(), A.dir, mb, A.nnzb, desc,
                        nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                        CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
-                posit = Ref{Cint}(1)
-                cusparseXbsric02_zeroPivot(handle(), info, posit)
-                if posit[] >= 0
-                    error("Structural/numerical zero in A at ($(posit[]),$(posit[])))")
-                end
+                # these throw on a zero pivot; numerical ones are only found by the factorization
+                cusparseXbsric02_zeroPivot(handle(), info, Ref{Cint}())
                 $sname(handle(), A.dir, mb, A.nnzb, desc,
                        nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                        CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                cusparseXbsric02_zeroPivot(handle(), info, Ref{Cint}())
             end
             A
         end
@@ -272,14 +262,12 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrilu02_bufferSize, :cusparseSbsril
                 $aname(handle(), A.dir, mb, A.nnzb, desc,
                         nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
-                posit = Ref{Cint}(1)
-                cusparseXbsrilu02_zeroPivot(handle(), info, posit)
-                if posit[] >= 0
-                    error("Structural/numerical zero in A at ($(posit[]),$(posit[])))")
-                end
+                # these throw on a zero pivot; numerical ones are only found by the factorization
+                cusparseXbsrilu02_zeroPivot(handle(), info, Ref{Cint}())
                 $sname(handle(), A.dir, mb, A.nnzb, desc,
                         nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
+                cusparseXbsrilu02_zeroPivot(handle(), info, Ref{Cint}())
             end
             A
         end
