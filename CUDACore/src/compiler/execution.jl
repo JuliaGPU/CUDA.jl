@@ -907,9 +907,9 @@ HostKernel{F,TT}(f, fun::CuFunction, state::KernelState) where {F,TT} =
 @inline function convert_and_launch(kernel::HostKernel, f::F, args::Tuple;
                                     kwargs...) where {F}
     tls, managed = take_managed_buffer!()
-    result = kernel_launch(kernel, kernel_call(LLVMBackend(), f, args, managed); kwargs...)
+    kernel_launch(kernel, kernel_call(LLVMBackend(), f, args, managed); kwargs...)
     recycle_managed_buffer!(tls, managed)
-    return result
+    return
 end
 
 # forwards the arguments as a tuple, see `launch_tuple(::CuFunction, ...)`
