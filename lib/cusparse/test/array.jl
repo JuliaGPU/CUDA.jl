@@ -497,9 +497,10 @@ end
     @test copyto!(y, CuSparseMatrixCSC(spzeros(ComplexF64, m, n))) == spzeros(m, n)
 
     # partial blocks
-    d_x = CuSparseMatrixBSR(CuSparseMatrixCSR(sprand(4, 5, 0.6)), 2)
-    @test_throws "not a multiple of its block size" copyto!(spzeros(4, 5), d_x)
-    @test_throws "Inconsistent Sparse Matrix size" copyto!(spzeros(4, 6), d_x)
+    x = sprand(4, 5, 0.6)
+    d_x = CuSparseMatrixBSR(CuSparseMatrixCSR(x), 2)
+    @test copyto!(spzeros(4, 5), d_x) == x
+    @test_throws ArgumentError copyto!(spzeros(4, 6), d_x)
 
     x = sprand(m, 0.2)
     d_x = CuSparseVector(x)
