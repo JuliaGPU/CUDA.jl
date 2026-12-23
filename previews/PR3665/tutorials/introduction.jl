@@ -375,6 +375,36 @@ end
 # will not matter with more complex kernels.
 
 
+# ### Multidimensional kernels
+
+# The kernels above treat the arrays as one-dimensional. When the problem is naturally
+# two-dimensional, it can be clearer to give every thread a row and a column index. Pass
+# tuples as `threads` and `blocks`, and combine the `x` and `y` fields of the indexing
+# functions:
+
+function gpu_add_2d!(y, x)
+    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+    if i <= size(y, 1) && j <= size(y, 2)
+        @inbounds y[i, j] += x[i, j]
+    end
+    return
+end
+
+x_mat = CUDA.fill(1.0f0, 1000, 500)
+y_mat = CUDA.fill(2.0f0, 1000, 500)
+threads = (16, 16)
+blocks = cld.(size(y_mat), threads)
+@cuda threads=threads blocks=blocks gpu_add_2d!(y_mat, x_mat)
+@test all(Array(y_mat) .== 3.0f0)
+
+# Every thread handles a single element, so the number of blocks is rounded up to cover the
+# whole matrix, and the bounds check skips the threads that fall outside of it. Julia
+# arrays are stored column by column, which is why the `x` index, the one that varies
+# fastest between neighboring threads, is used for the rows: neighboring threads then
+# access neighboring memory.
+
+
 # ### Printing
 
 # When debugging, it's not uncommon to want to print some values. This is achieved with
