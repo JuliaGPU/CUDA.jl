@@ -224,12 +224,12 @@ for (bname,aname,sname,elty) in ((:cusparseSbsric02_bufferSize, :cusparseSbsric0
 
             function bufferSize()
                 out = Ref{Cint}(1)
-                $bname(handle(), A.dir, mb, nnz(A), desc, nonzeros(A),
+                $bname(handle(), A.dir, mb, A.nnzb, desc, nonzeros(A),
                        A.rowPtr, A.colVal, A.blockDim, info, out)
                 return out[]
             end
             with_workspace(bufferSize) do buffer
-                $aname(handle(), A.dir, mb, nnz(A), desc,
+                $aname(handle(), A.dir, mb, A.nnzb, desc,
                        nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                        CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
                 posit = Ref{Cint}(1)
@@ -237,7 +237,7 @@ for (bname,aname,sname,elty) in ((:cusparseSbsric02_bufferSize, :cusparseSbsric0
                 if posit[] >= 0
                     error("Structural/numerical zero in A at ($(posit[]),$(posit[])))")
                 end
-                $sname(handle(), A.dir, mb, nnz(A), desc,
+                $sname(handle(), A.dir, mb, A.nnzb, desc,
                        nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                        CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
             end
@@ -264,12 +264,12 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrilu02_bufferSize, :cusparseSbsril
 
             function bufferSize()
                 out = Ref{Cint}(1)
-                $bname(handle(), A.dir, mb, nnz(A), desc, nonzeros(A),
+                $bname(handle(), A.dir, mb, A.nnzb, desc, nonzeros(A),
                        A.rowPtr, A.colVal, A.blockDim, info, out)
                 return out[]
             end
             with_workspace(bufferSize) do buffer
-                $aname(handle(), A.dir, mb, nnz(A), desc,
+                $aname(handle(), A.dir, mb, A.nnzb, desc,
                         nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
                 posit = Ref{Cint}(1)
@@ -277,7 +277,7 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrilu02_bufferSize, :cusparseSbsril
                 if posit[] >= 0
                     error("Structural/numerical zero in A at ($(posit[]),$(posit[])))")
                 end
-                $sname(handle(), A.dir, mb, nnz(A), desc,
+                $sname(handle(), A.dir, mb, A.nnzb, desc,
                         nonzeros(A), A.rowPtr, A.colVal, A.blockDim, info,
                         CUSPARSE_SOLVE_POLICY_USE_LEVEL, buffer)
             end
