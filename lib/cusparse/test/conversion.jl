@@ -286,6 +286,45 @@ end
     end
 end
 
+@testset "copyto!(::Array, ::$T)" for T in (CuSparseMatrixCSC, CuSparseMatrixCSR,
+                                            CuSparseMatrixCOO, CuSparseMatrixBSR)
+    @testset for elty in (Int64, Float32, ComplexF64)
+        dense_conversion(elty, T) || continue
+        A = SparseMatrixCSC{elty}(sprand(Bool, m, n, 0.2))
+        dA = T === CuSparseMatrixBSR ? T(CuSparseMatrixCSR(A), blockdim) : T(A)
+
+        B = ones(elty, m, n)
+        @test copyto!(B, dA) === B
+        @test B == A
+
+        # like between dense arrays, the destination can have other element types and sizes
+        @test copyto!(ones(ComplexF64, m, n), dA) == A
+        B = ones(elty, m * n + 1)
+        copyto!(B, dA)
+        @test B == [vec(Array(A)); 1]
+        @test_throws BoundsError copyto!(ones(elty, m, n - 1), dA)
+
+        A = spzeros(elty, m, n)
+        dA = T === CuSparseMatrixBSR ? T(CuSparseMatrixCSR(A), blockdim) : T(A)
+        @test copyto!(ones(elty, m, n), dA) == A
+    end
+end
+
+@testset "copyto!(::Vector, ::CuSparseVector)" begin
+    @testset for elty in (Int64, Float32, ComplexF64)
+        x = SparseVector{elty}(sprand(Bool, m, 0.2))
+        dx = CuSparseVector(x)
+
+        y = ones(elty, m)
+        @test copyto!(y, dx) === y
+        @test y == x
+        @test copyto!(ones(ComplexF64, m), dx) == x
+        @test copyto!(ones(elty, m + 1), dx) == [x; 1]
+        @test_throws BoundsError copyto!(ones(elty, m - 1), dx)
+        @test copyto!(ones(elty, m), CuSparseVector(spzeros(elty, m))) == zeros(m)
+    end
+end
+
 @testset "CuSparseMatrix(::SparseVector)" begin
     x = sparsevec([2, 4], [1.0, 2.0], 5)
     for T in (CuSparseMatrixCSC, CuSparseMatrixCSR)
