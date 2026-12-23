@@ -162,13 +162,18 @@ export cluster_arrive, cluster_arrive_relaxed, cluster_wait
     call!(builder, intr_typ, intr)
     nothing
 end
-for (fn, barrier) in ["cluster_arrive"         => "arrive",
-                      "cluster_arrive_relaxed" => "arrive.relaxed",
-                      "cluster_wait"           => "wait"]
+for (fn, barrier) in ["cluster_arrive" => "arrive",
+                      "cluster_wait"   => "wait"]
     @eval @device_function @inline function $(Symbol(fn))()
         require_sm_90()
         cluster_barrier($(Val(Symbol(barrier))))
     end
+end
+@device_function @inline function cluster_arrive_relaxed()
+    # PTX ISA 7.8 only has the regular arrive, with stronger release semantics
+    ptx_isa_version() >= sv"8.0" || return cluster_arrive()
+    require_sm_90()
+    cluster_barrier(Val(Symbol("arrive.relaxed")))
 end
 
 ## memory fences
