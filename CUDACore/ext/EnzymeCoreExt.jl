@@ -32,6 +32,8 @@ end
 function EnzymeCore.EnzymeRules.inactive(::typeof(stream), args...)
     return nothing
 end
+# streams that are stored, or passed as a keyword argument, are inactive too
+EnzymeCore.EnzymeRules.inactive_type(::Type{CuStream}) = true
 
 function EnzymeCore.compiler_job_from_backend(backend::CUDABackend, @nospecialize(F::Type), @nospecialize(TT::Type))
     mi = GPUCompiler.methodinstance(F, TT)
