@@ -97,7 +97,7 @@ end
 # through __nv_tanhf). Hardware `tanh.approx.f16` is approximate, so it lives in
 # FastMath — matching cuda_fp16.hpp where __htanh_approx is separate from __htanh.
 @device_override function FastMath.tanh_fast(x::Float16)
-    if compute_capability() >= sv"7.5"
+    if compute_capability() >= sv"7.5" && ptx_isa_version() >= sv"7.0"
         @asmcall("tanh.approx.f16 \$0, \$1;", "=h,h", Float16, Tuple{Float16}, x)
     else
         Float16(FastMath.tanh_fast(Float32(x)))
@@ -217,7 +217,7 @@ end
     end
 end
 @device_override function FastMath.exp2_fast(x::Float16)
-    if compute_capability() >= sv"7.5"
+    if compute_capability() >= sv"7.5" && ptx_isa_version() >= sv"7.0"
         ccall("llvm.nvvm.ex2.approx.f16", llvmcall, Float16, (Float16,), x)
     else
         Float16(FastMath.exp2_fast(Float32(x)))

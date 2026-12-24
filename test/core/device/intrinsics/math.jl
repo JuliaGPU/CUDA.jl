@@ -919,6 +919,29 @@ using SpecialFunctions
         end
     end
 
+    @testset "Float16 tanh/exp2 PTX" begin
+        # The Float16 instructions require PTX ISA 7.0 in addition to sm_75. The Float32
+        # fallbacks both use `ex2.approx`. Either way, everything should be inlined.
+        tanh_fast_kernel(x) = @fastmath tanh(x)
+        exp2_fast_kernel(x) = @fastmath exp2(x)
+        for (f, inst) in ((tanh_fast_kernel, "tanh.approx.f16"),
+                          (exp2_fast_kernel, "ex2.approx.f16"))
+            @test @filecheck CUDA.code_ptx(Tuple{Float16}; arch=sm"75", ptx=v"6.5", codegen=:nvptx) do x
+                @check_not "{{call|$inst}}"
+                @check "ex2.approx{{(.ftz)?}}.f32"
+                @check_not "{{call|$inst}}"
+                f(x)
+            end
+            v"7.0" in CUDACore.ptxas_compat().ptx || continue
+            @test @filecheck CUDA.code_ptx(Tuple{Float16}; arch=sm"75", ptx=v"7.0", codegen=:nvptx) do x
+                @check_not "call"
+                @check "$inst"
+                @check_not "call"
+                f(x)
+            end
+        end
+    end
+
     @testset "div/inv PTX" begin
         # `Base.{/, inv}` lower to plain `fdiv`; NVPTX pattern-matches
         # `fdiv 1.0, x` (i.e. `inv`) to the dedicated `rcp` instructions.

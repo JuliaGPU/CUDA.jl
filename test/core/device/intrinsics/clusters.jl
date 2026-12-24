@@ -10,6 +10,16 @@
         cluster_arrive()
         cluster_wait()
     end
+
+    # PTX ISA 7.8 introduced sm_90, but `.relaxed` requires 8.0
+    for (ptx, inst) in ((v"7.8", "barrier.cluster.arrive;"),
+                        (v"8.0", "barrier.cluster.arrive.relaxed;"))
+        ptx in CUDACore.ptxas_compat().ptx || continue
+        @test @filecheck CUDA.code_ptx(Tuple{}; arch=sm"90", ptx, codegen=:nvptx) do
+            @check "$inst"
+            cluster_arrive_relaxed()
+        end
+    end
 end
 
 if capability(device()) >= v"9.0" && VERSION >= v"1.11-"
