@@ -542,6 +542,11 @@ function managed_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     # tasks that are part of a capture submit while holding its lock (see `CaptureScope`)
     current_capture_scope() === nothing ||
         return scoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
+    return unscoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
+end
+
+# (also called by `scoped_kernel_launch`, so not inlined)
+@noinline function unscoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     isempty(managed) && return kernel_launch(backend, kernel, arguments; kwargs...)
     target_stream = haskey(kwargs, :stream) ? kwargs[:stream] : stream()
     acquired = acquire_kernel_managed(managed, target_stream)
@@ -583,17 +588,12 @@ end
     return
 end
 
-# (not specialized, nor inferred for the arguments, as it would be compiled for every
-# kernel, but only used by tasks that are part of a capture)
-@noinline Base.@nospecializeinfer function scoped_kernel_launch(
-        @nospecialize(backend), @nospecialize(kernel), @nospecialize(arguments), managed;
-        kwargs...)
+# (only used by tasks that are part of a capture; compiled for every kernel, but only wraps
+# the launch that `unscoped_kernel_launch` compiles anyway)
+@noinline function scoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     target_stream = haskey(kwargs, :stream) ? kwargs[:stream] : stream()
     capture_submission(target_stream) do
-        isempty(managed) && return kernel_launch(backend, kernel, arguments; kwargs...)
-        with_managed(managed; stream=target_stream) do
-            kernel_launch(backend, kernel, arguments; kwargs...)
-        end
+        unscoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     end
 end
 
