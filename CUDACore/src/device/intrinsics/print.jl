@@ -32,11 +32,11 @@ function register_host_strings!(strings::Vector{Pair{UInt,String}})
     @lock host_strings_lock begin
         table = Base.@atomic host_strings.table
         all(((word, _),) -> haskey(table, word), strings) && return
-        table = copy(table)
+        new_table = copy(table)
         for (word, string) in strings
-            table[word] = string
+            new_table[word] = string
         end
-        Base.@atomic host_strings.table = table
+        Base.@atomic host_strings.table = new_table
     end
     return
 end

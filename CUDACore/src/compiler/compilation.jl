@@ -694,9 +694,6 @@ function link_kernel(image::Vector{UInt8}, entry::String,
         cubin = tempname(cleanup=false) * ".cubin"
         write(cubin, image)
         @error "Failed to load compiled kernel image.\nIf you think this is a bug, please file an issue and attach $(cubin)"
-        if parse(Bool, get(ENV, "BUILDKITE", "false"))
-            run(`buildkite-agent artifact upload $(cubin)`)
-        end
         rethrow()
     end
     # patch every relocation record with its session-resolved word. resolution permanently
