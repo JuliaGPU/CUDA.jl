@@ -643,6 +643,16 @@ end
         @test collect(sorted_csr.colVal) ≈ [1, 2, 1, 3, 2, 3]
         @test collect(sorted_csr.nzVal)  ≈ [5, 7, 8, 6, 4, 9]
     end
+    # cuSPARSE doesn't write the size of the workspace in this case, so the result depended on
+    # the contents of uninitialized memory
+    @testset "no stored entries" begin
+        for (S, sort) in ((CuSparseMatrixCOO, sort_coo), (CuSparseMatrixCSC, sort_csc),
+                          (CuSparseMatrixCSR, sort_csr)), _ in 1:10
+            A = sort(S{Float32, Ti}(spzeros(3, 3)))
+            @test A isa S{Float32, Ti}
+            @test size(A) == (3, 3) && nnz(A) == 0
+        end
+    end
 end
 
 if !(v"12.0" <= cuSPARSE.version() < v"12.1")
