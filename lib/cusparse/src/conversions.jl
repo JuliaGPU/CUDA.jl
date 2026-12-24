@@ -200,7 +200,8 @@ function sort_csc(A::CuSparseMatrixCSC{Tv,Ti}; index::SparseChar='O') where {Tv,
     sorted_colPtr = CuVector{Cint}(A.colPtr)
     sorted_rowVal = CuVector{Cint}(A.rowVal)
     function bufferSize()
-        out = Ref{Csize_t}()
+        # not written if there are no entries
+        out = Ref{Csize_t}(1)
         cusparseXcscsort_bufferSizeExt(handle(), m, n, nnz(A), sorted_colPtr, sorted_rowVal, out)
         return out[]
     end
@@ -233,7 +234,8 @@ function sort_csr(A::CuSparseMatrixCSR{Tv,Ti}; index::SparseChar='O') where {Tv,
     sorted_rowPtr = CuVector{Cint}(A.rowPtr)
     sorted_colVal = CuVector{Cint}(A.colVal)
     function bufferSize()
-        out = Ref{Csize_t}()
+        # not written if there are no entries
+        out = Ref{Csize_t}(1)
         cusparseXcsrsort_bufferSizeExt(handle(), m, n, nnz(A), sorted_rowPtr, sorted_colVal, out)
         return out[]
     end
@@ -267,10 +269,7 @@ function sort_coo(A::CuSparseMatrixCOO{Tv,Ti}; by::Symbol=:row) where {Tv,Ti}
     sorted_rowInd = CuVector{Cint}(A.rowInd)
     sorted_colInd = CuVector{Cint}(A.colInd)
     function bufferSize()
-        # It seems that in some cases `out` is not updated
-        # and we have the following error in the tests:
-        # "Out of GPU memory trying to allocate 127.781 TiB".
-        # We set 0 as default value to avoid it.
+        # not written if there are no entries
         out = Ref{Csize_t}(1)
         cusparseXcoosort_bufferSizeExt(handle(), m, n, nnz(A), sorted_rowInd, sorted_colInd, out)
         return out[]
