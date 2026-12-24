@@ -73,6 +73,10 @@ end
     CUDA.memory(k)
     CUDA.registers(k)
     CUDA.maxthreads(k)
+
+    # the return type has to be inferred for the Enzyme rules on kernel objects to apply
+    @test @inferred(k()) === nothing
+    @test @inferred(k(; threads=1)) === nothing
 end
 
 
