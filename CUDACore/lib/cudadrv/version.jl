@@ -157,8 +157,9 @@ function reset_runtime_version!()
 end
 
 # CUDA_Runtime_jll bakes this preference into its toolkit selection, so reading it here
-# agrees with that selection
-runtime_disabled() = Preferences.load_preference(CUDA_Runtime_jll, "version") == "none"
+# agrees with that selection. (`===`, as comparing a value of any type using `==` is a dynamic
+# call, which `juliac --trim` rejects)
+runtime_disabled() = Preferences.load_preference(CUDA_Runtime_jll, "version") === "none"
 
 """
     compiler_version()
