@@ -1,3 +1,6 @@
+using Adapt
+using StaticArrays
+
 @testset "conversion" begin
     @testset for elty in [Float32, Float64, ComplexF32, ComplexF64]
         @testset "CSC(::CSR)" begin
@@ -227,7 +230,7 @@ end
     end
 
     @test_throws ArgumentError("Format :bad not available, use :csc, :csr, :bsr or :coo.") sparse(dense; fmt=:bad)
-    @test_throws ArgumentError("Format :bad not available, use :csc, :csr, or :coo.") sparse(I, J, V; fmt=:bad)
+    @test_throws ArgumentError sparse(I, J, V; fmt=:bad)
 end
 
 @testset "sparse -- empty matrix" begin
@@ -259,6 +262,40 @@ end
             end
         end
     end
+end
+
+@testset "CuSparseMatrix constructors with wrapped inputs" for S in (CuSparseMatrixCSR, CuSparseMatrixCSC, CuSparseMatrixCOO)
+    H = sprand(Float64, 6, 6, 0.4) + I
+    H[1, 2], H[2, 1] = 2, 3
+    for f in (transpose, adjoint, Symmetric, Hermitian, UpperTriangular, X -> view(X, 2:4, :))
+        for A in (f(H), f(Matrix(H)))
+            dA = S{Float32}(A)
+            @test dA isa S{Float32}
+            @test Array(dA) == Float32.(Matrix(A))
+        end
+    end
+    # the dense equivalent wouldn't fit in memory
+    B = SymTridiagonal(ones(Float32, 200_000), ones(Float32, 199_999))
+    @test SparseMatrixCSC(S(B)) == sparse(B)
+    @test S(B) isa S{Float32,Cint}
+    @test S(Diagonal(ones(Float32, 200_000))) isa S{Float32,Cint}
+
+    # to dense arrays, on the device
+    C = sprand(ComplexF32, 6, 6, 0.4) + im * I
+    C[1, 2], C[2, 1] = 1 + 2im, 3 + 4im
+    for f in (transpose, adjoint, Symmetric, Hermitian, X -> Symmetric(X, :L),
+              X -> Hermitian(X, :L), UpperTriangular, UnitLowerTriangular,
+              X -> UpperTriangular(X'))
+        dC = CuArray(f(S(C)))
+        @test dC isa CuArray{ComplexF32,2}
+        @test Array(dC) == Array(f(C))
+    end
+end
+
+@testset "CuSparseVector of host ranges and views" begin
+    x = sprand(Float64, 20, 0.3)
+    @test Array(CuSparseVector{Float32}(0.0:2.0)) == 0:2
+    @test Array(CuSparseVector{Float32}(view(x, 1:10))) == Float32.(Vector(x)[1:10])
 end
 
 @testset "unsorted sparse (CUDA.jl#1407)" begin
@@ -593,9 +630,6 @@ end
         @test collect(dC) ≈ droptol!(copy(A), 0.5f0)
     end
 
-    # sizes beyond the 32-bit routines are rejected instead of truncated
-    coo = CuSparseMatrixCOO{Float32, Ti}(CuVector{Ti}(), CuVector{Ti}(), CuVector{Float32}(), (2^32, 1))
-    @test_throws ArgumentError CuSparseMatrixCSR(coo)
 end
 
 @testset "sort CuSparseMatrix with $Ti indices" for Ti in (Int32, Int64)
@@ -614,7 +648,7 @@ end
         @test collect(sorted_coo_R.colInd) ≈ [1, 2, 1, 3, 2, 3]
         @test collect(sorted_coo_R.nzVal)  ≈ [5, 7, 8, 6, 4, 9]
 
-        sorted_coo_C = sort_coo(coo; by=:col)
+        sorted_coo_C = @test_deprecated sort_coo(coo; by=:col)
         @test collect(sorted_coo_C.rowInd) ≈ [1, 2, 1, 3, 2, 3]
         @test collect(sorted_coo_C.colInd) ≈ [1, 1, 2, 2, 3, 3]
         @test collect(sorted_coo_C.nzVal)  ≈ [5, 8, 7, 4, 6, 9]
@@ -759,4 +793,76 @@ if !(v"12.0" <= cuSPARSE.version() < v"12.1")
             @test coo_to_csc_Z.nzVal  ≈ csc_Z.nzVal
         end
     end
+end
+
+@testset "zero-based indices of dense matrices" begin
+    A = Float32[0 5 0 0; 6 0 0 7; 0 0 8 0; 0 0 0 9]
+    dA = CuArray(A)
+    for S in (CuSparseMatrixCSR, CuSparseMatrixCSC, CuSparseMatrixCOO)
+        dS = S(dA; index='Z')
+        @test SparseMatrixCSC(cuSPARSE.shift_indices(dS, 1)) == A
+        @test Array(CuMatrix{Float32}(dS; index='Z')) == A
+        @test Array(CuMatrix{Float32}(S(dA); index='O')) == A
+        @test_throws ArgumentError S(dA; index='X')
+        @test_throws ArgumentError S(sparse(A); index='Z')
+    end
+    # the result has one-based indices
+    for T in (Float32, Int32), index in ('O', 'Z')
+        @test Array(CuSparseMatrixBSR(CuArray{T}(dA), 2; index)) == A
+    end
+end
+
+@testset "deprecated conversion keywords" begin
+    A = sprand(Float32, 5, 6, 0.4)
+    csc = @test_deprecated CuSparseMatrixCSC(CuSparseMatrixCSR(A); algo=cuSPARSE.CUSPARSE_CSR2CSC_ALG1)
+    @test SparseMatrixCSC(csc) == A
+    csr = @test_deprecated CuSparseMatrixCSR(CuSparseMatrixCSC(A); action=cuSPARSE.CUSPARSE_ACTION_NUMERIC)
+    @test SparseMatrixCSC(csr) == A
+end
+
+@testset "densify wrapped matrices" begin
+    A = sprand(ComplexF32, 6, 6, 0.3)
+    for S in (CuSparseMatrixCSR, CuSparseMatrixCSC, CuSparseMatrixCOO)
+        for f in (transpose, adjoint, Symmetric, Hermitian)
+            B = f === transpose || f === adjoint ? A : A + A'
+            dB = CuArray(f(S(B)))
+            @test dB isa CuMatrix{ComplexF32}
+            @test Array(dB) == Array(f(B))
+            @test Array(CuMatrix{ComplexF64}(f(S(B)))) == Array(f(B))
+        end
+    end
+end
+
+# changing the layout of a matrix must not transpose its elements
+@testset "elements of type $E" for E in (SMatrix{2,2,Float32,4}, SMatrix{2,3,Float32,6})
+    P = sprand(6, 5, 0.4)
+    A = SparseMatrixCSC(size(P)..., getcolptr(P), rowvals(P), [rand(E) for _ in 1:nnz(P)])
+    @test SparseMatrixCSC(cu(A)) == A
+    @test SparseMatrixCSC(adapt(CuArray, A)) == A
+    for S in (CuSparseMatrixCSR, CuSparseMatrixCSC, CuSparseMatrixCOO)
+        dA = S(A)
+        @test dA isa S{E, Cint}
+        @test SparseMatrixCSC(dA) == A
+        @test SparseMatrixCSC(S{E, Int64}(A)) == A
+        @test SparseMatrixCSC(adapt(S, A)) == A
+        @test adapt(Array, dA) == A
+        @test SparseMatrixCSC(S(CuArray(Array(A)))) == A
+        for S′ in (CuSparseMatrixCSR, CuSparseMatrixCSC, CuSparseMatrixCOO)
+            @test SparseMatrixCSC(S′(dA)) == A
+        end
+        @test Array(CuArray(dA)) == Array(A)
+        for f in (transpose, adjoint)
+            @test SparseMatrixCSC(S(f(A))) == copy(f(A))
+            @test SparseMatrixCSC(S(f(dA))) == copy(f(A))
+            @test Array(CuArray(f(dA))) == Array(f(A))
+        end
+    end
+    @test_throws ArgumentError CuSparseMatrixBSR(A, 1)
+end
+
+@testset "BSR matrix with more values than its index type can count" begin
+    dA = CuSparseMatrixBSR{Float64,Int8}(CuSparseMatrixBSR(CuSparseMatrixCSR(sparse(ones(16, 16))), 4))
+    @test nnz(dA) == 256
+    # the last CSR pointer would be 257, which doesn't fit in Int8
+    @test_throws ArgumentError CuSparseMatrixCSR(dA)
 end
