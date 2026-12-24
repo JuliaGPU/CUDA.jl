@@ -98,7 +98,7 @@ mutable struct CuTensorBSDescriptor
         stride, eltype)
 
         obj = new(desc[])
-        resource_finalizer(unsafe_destroy!, obj)
+        resource_finalizer(unsafe_destroy!, obj; blocking=false)
         return obj
     end
 end
