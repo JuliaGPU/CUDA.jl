@@ -172,7 +172,13 @@ mutable struct CuTensorPlan
         workspace = CuArray{UInt8}(undef, actualWorkspaceSize[])
 
         obj = new(context(), plan_ref[], workspace, Type(required_scalar_type[]))
-        resource_finalizer(CUDACore.unsafe_free!, obj)
+        resource_finalizer(obj; blocking=false) do plan
+            # destroying a plan may wait for the GPU (block-sparse ones do), so defer that
+            # until reclaiming memory. most plans have been freed already, right after use:
+            # don't hold on to those
+            plan.handle == C_NULL ||
+                defer_release(CUDACore.unsafe_free!, plan; plan.ctx, blocking=true)
+        end
         return obj
     end
 end
@@ -226,7 +232,7 @@ mutable struct CuTensorDescriptor
         cutensorCreateTensorDescriptor(handle(), desc, N, sz, st, eltype, alignmentRequirement)
 
         obj = new(desc[])
-        resource_finalizer(unsafe_destroy!, obj)
+        resource_finalizer(unsafe_destroy!, obj; blocking=false)
         return obj
     end
 end
