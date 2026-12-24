@@ -113,8 +113,9 @@ synchronize_completed(event::CuEvent) =
 
 # polling a stream doesn't flush the output of its kernels (from `printf`), as synchronizing
 # does. synchronizing it anyway would wait for work submitted since, so flush otherwise.
+# that costs more than polling does, so only do it when there can be output.
 synchronize_completed(stream::CuStream) =
-    flush_output(stream.ctx === nothing ? context() : stream.ctx)
+    printf_loaded[] ? flush_output(stream.ctx === nothing ? context() : stream.ctx) : SUCCESS
 
 # synchronizing an event that was never recorded flushes kernel output without waiting for
 # any work, so each context keeps one around that is never recorded. that's also allowed
@@ -139,21 +140,25 @@ end
 # copies, use `wait_for_stream` or `wait_for_device` instead. They may be performed while
 # holding a lock that a handler needs (e.g., that of `stdout`, when printing an array).
 
-function device_synchronize(; blocking::Bool=false, spin::Bool=true)
-    try
-        wait_for_device(; blocking, spin)
-    finally
-        # (also when a kernel failed, so that its output precedes the error)
-        handle_queued_hostcalls()
-    end
-    check_hostcall_exceptions()
-end
+device_synchronize(; blocking::Bool=false, spin::Bool=true) =
+    handling_hostcalls(() -> wait_for_device(; blocking, spin))
 
-function synchronize(stream::CuStream=stream(); blocking::Bool=false, spin::Bool=true)
-    try
-        wait_for_stream(stream; blocking, spin)
-    finally
+synchronize(stream::CuStream=stream(); blocking::Bool=false, spin::Bool=true) =
+    handling_hostcalls(() -> wait_for_stream(stream; blocking, spin))
+
+@inline function handling_hostcalls(wait)
+    if hostcall_server[] === nothing
+        # no kernel that makes hostcalls has been linked, so avoid the cost of an exception
+        # handler. another task may link and launch one while we wait, so still check for calls.
+        wait()
         handle_queued_hostcalls()
+    else
+        try
+            wait()
+        finally
+            # (also when a kernel failed, so that its output precedes the error)
+            handle_queued_hostcalls()
+        end
     end
     check_hostcall_exceptions()
 end
