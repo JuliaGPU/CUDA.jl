@@ -1,14 +1,22 @@
 mutable struct BackendDescriptor
     ptr::cudnnBackendDescriptor_t
     descriptor_type::cudnnBackendDescriptorType_t
+
+    function BackendDescriptor(ptr::cudnnBackendDescriptor_t,
+                               descriptor_type::cudnnBackendDescriptorType_t)
+        d = new(ptr, descriptor_type)
+        # only destroying an execution plan waits for running kernels. others are released
+        # promptly, as executing a graph creates a variant pack every time
+        blocking = descriptor_type == CUDNN_BACKEND_EXECUTION_PLAN_DESCRIPTOR
+        resource_finalizer(unsafe_destroy!, d; blocking)
+        return d
+    end
 end
 
 function BackendDescriptor(descriptor_type::cudnnBackendDescriptorType_t)
     ref = Ref{cudnnBackendDescriptor_t}(C_NULL)
     cudnnBackendCreateDescriptor(descriptor_type, ref)
-    d = BackendDescriptor(ref[], descriptor_type)
-    resource_finalizer(unsafe_destroy!, d)
-    return d
+    return BackendDescriptor(ref[], descriptor_type)
 end
 
 Base.unsafe_convert(::Type{cudnnBackendDescriptor_t}, d::BackendDescriptor) = d.ptr
@@ -156,11 +164,7 @@ function getattr_descriptors(d::BackendDescriptor, name::cudnnBackendAttributeNa
         cudnnBackendDestroyDescriptor(raw[i])
     end
     nreturned == 0 && return BackendDescriptor[]
-    return map(1:nreturned) do i
-        desc = BackendDescriptor(raw[i], desctype)
-        resource_finalizer(unsafe_destroy!, desc)
-        desc
-    end
+    return [BackendDescriptor(raw[i], desctype) for i in 1:nreturned]
 end
 
 
