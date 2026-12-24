@@ -62,6 +62,8 @@ Pkg.precompile()
 testsuite = find_tests(@__DIR__)
 delete!(testsuite, "setup")
 delete!(testsuite, "helpers")
+# (a program to build with `juliac --trim=safe`, not a test)
+filter!(((name, _),) -> !startswith(name, "trim/"), testsuite)
 
 # scalar-indexing tests only make sense when device memory supports it
 for name in keys(TestSuite.tests)

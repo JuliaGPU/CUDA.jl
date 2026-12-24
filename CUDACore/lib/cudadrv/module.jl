@@ -72,20 +72,37 @@ mutable struct CuModule
     # whether CUDA.jl unloads the module (see `unsafe_wrap`)
     const owned::Bool
 
-    function CuModule(data, options::Dict{CUjit_option,Any}=Dict{CUjit_option,Any}())
+    # (without options, as encoding them converts their values dynamically)
+    CuModule(data) = load_module(data, nothing)
+    CuModule(data, options::Dict{CUjit_option,Any}) = load_module(data, options)
+
+    global function load_module(data, options)
         handle_ref = Ref{CUmodule}()
 
         printf_loaded[] || !can_print(data) || (printf_loaded[] = true)
 
-        options[JIT_ERROR_LOG_BUFFER] = Vector{UInt8}(undef, 1024*1024)
-        if isdebug()
-            options[JIT_INFO_LOG_BUFFER] = Vector{UInt8}(undef, 1024*1024)
-            options[JIT_LOG_VERBOSE] = true
+        error_log = Vector{UInt8}(undef, 1024*1024)
+        info_log = Vector{UInt8}(undef, isdebug() ? 1024*1024 : 0)
+        if options === nothing
+            optionKeys = [JIT_ERROR_LOG_BUFFER, JIT_ERROR_LOG_BUFFER_SIZE_BYTES]
+            optionVals = [pointer(error_log), Ptr{Cvoid}(sizeof(error_log))]
+            if isdebug()
+                append!(optionKeys, [JIT_INFO_LOG_BUFFER, JIT_INFO_LOG_BUFFER_SIZE_BYTES,
+                                     JIT_LOG_VERBOSE])
+                append!(optionVals, [pointer(info_log), Ptr{Cvoid}(sizeof(info_log)),
+                                     Ptr{Cvoid}(1)])
+            end
+        else
+            options[JIT_ERROR_LOG_BUFFER] = error_log
+            if isdebug()
+                options[JIT_INFO_LOG_BUFFER] = info_log
+                options[JIT_LOG_VERBOSE] = true
+            end
+            optionKeys, optionVals = encode(options)
         end
-        optionKeys, optionVals = encode(options)
 
         try
-            GC.@preserve data begin
+            GC.@preserve data error_log info_log begin
                 checked_cuModuleLoadDataEx(handle_ref, pointer(data),
                                            length(optionKeys),
                                            optionKeys, optionVals)
@@ -94,8 +111,7 @@ mutable struct CuModule
             if isa(err, CuError) && err.code in (ERROR_NO_BINARY_FOR_GPU,
                                                  ERROR_INVALID_IMAGE,
                                                  ERROR_INVALID_PTX)
-                options = decode(optionKeys, optionVals)
-                log = GC.@preserve options unsafe_string(pointer(options[JIT_ERROR_LOG_BUFFER]))
+                log = GC.@preserve error_log unsafe_string(pointer(error_log))
                 # the JIT log is only populated when compiling or linking; if the driver
                 # rejected the image outright, the CuError (and its driver log) is all we have
                 isempty(log) && rethrow()
@@ -106,10 +122,10 @@ mutable struct CuModule
         end
 
         if isdebug()
-            options = decode(optionKeys, optionVals)
-            if !isempty(options[JIT_INFO_LOG_BUFFER])
+            log = GC.@preserve info_log unsafe_string(pointer(info_log))
+            if !isempty(log)
                 @debug """JIT info log:
-                          $(options[JIT_INFO_LOG_BUFFER])""" _group=:CUDA
+                          $log""" _group=:CUDA
             end
         end
 

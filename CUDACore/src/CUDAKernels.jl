@@ -123,7 +123,8 @@ end
 
 # every kernel runs at the warp width, so a request for it is checked but not passed on:
 # `cufunction` doesn't take it, and would compile a second copy for an extra keyword.
-function KI.kernel_function(backend::CUDABackend, f::F, tt::TT=Tuple{}; name=nothing,
+# (inlined for `lookup_prebuilt`, see `cufunction`)
+@inline function KI.kernel_function(backend::CUDABackend, f::F, tt::TT=Tuple{}; name=nothing,
                             sub_group_size::Union{Nothing,Integer}=nothing, kwargs...) where {F,TT}
     sub_group_size === nothing || check_sub_group_size(backend, sub_group_size)
     kernel = cufunction(cudaconvert(f), tt; name, backend.always_inline, backend.fastmath, backend.rdc, kwargs...)
