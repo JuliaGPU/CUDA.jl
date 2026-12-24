@@ -9,6 +9,7 @@
 
 mutable struct Retired
   const resource::Any
+  release::Ptr{Cvoid}  # `release_now(resource)`, see `release_call`
   next::Union{Nothing,Retired}
 end
 
@@ -26,10 +27,10 @@ function push_retired!(first::Retired, last::Retired)
   end
 end
 
-# can be called from a finalizer: doesn't switch tasks, take locks or call into CUDA.
+# can be called from a finalizer: doesn't switch tasks or call into CUDA.
 # `release_now(resource)` is called later on, by a regular task.
 function retire!(resource)
-  node = Retired(resource, nothing)
+  node = Retired(resource, release_call(release_now, resource), nothing)
   push_retired!(node, node)
   return
 end
@@ -96,12 +97,26 @@ end
 
 ## deferred cleanup of arbitrary objects
 
-struct ReleaseAction{F,T}
-  f::F
-  obj::T
+# (mutable, so that a package image doesn't keep the pointer)
+mutable struct ReleaseAction
+  f::Any
+  obj::Any
   ctx::Union{Nothing,CuContext}
   blocking::Bool
+  call::Ptr{Cvoid}  # `f(obj)`, see `release_call`
 end
+ReleaseAction(f, obj, ctx, blocking) =
+  ReleaseAction(f, obj, ctx, blocking, release_call(f, obj))
+
+# `f(obj)` as a function pointer, compiled while the types are known, so that calling it later
+# doesn't dispatch on `Any`. (C entry points run in the latest world, like `invokelatest`)
+struct ReleaseCall{F,T} end
+(::ReleaseCall{F,T})(f::F, obj::T) where {F,T} = (f(obj); nothing)
+@generated release_call(::F, ::T) where {F,T} =
+  :(@cfunction($(ReleaseCall{F,T}()), Cvoid, (Ref{$F}, Ref{$T})))
+release_call(::typeof(identity), @nospecialize(obj)) = C_NULL  # (only keeps `obj` alive)
+call_release(call::Ptr{Cvoid}, f, obj) =
+  (call == C_NULL || ccall(call, Cvoid, (Any, Any), f, obj); nothing)
 
 @public resource_finalizer
 
@@ -153,10 +168,10 @@ destroy_later(f, obj) = defer_release(f, obj; blocking=true)
 # so resources of a destroyed context are dropped instead of released
 function run_release(action::ReleaseAction)
   if action.ctx === nothing
-    Base.invokelatest(action.f, action.obj)
+    call_release(action.call, action.f, action.obj)
   elseif isvalid(action.ctx)
     context!(action.ctx) do
-      Base.invokelatest(action.f, action.obj)
+      call_release(action.call, action.f, action.obj)
     end
   end
   return
@@ -313,7 +328,7 @@ function drain_retired(limit::Int=typemax(Int))
           end
           Base.@atomic :monotonic retired_backlog.head = node.next
           try
-            release_now(node.resource)
+            call_release(node.release, release_now, node.resource)
           catch err
             release_failed!(ReleaseAction(identity, node.resource, nothing, false),
                             err, catch_backtrace())

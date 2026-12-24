@@ -465,8 +465,8 @@ End a lease on memory, releasing it if it was released while leased.
 """
 function unlease!(managed::Managed)
   if (Base.@atomic managed.leases -= 1) == 0
-    f = Base.@atomicswap managed.pending = nothing
-    f === nothing || f(managed)
+    action = Base.@atomicswap managed.pending = nothing
+    action === nothing || run_release(action::ReleaseAction)
   end
   return
 end
@@ -475,12 +475,13 @@ end
 # called from a finalizer, as long as `f` can be.
 function release(f, managed::Managed)
   if (Base.@atomic managed.leases) > 0
-    Base.@atomic managed.pending = f
+    Base.@atomic managed.pending = ReleaseAction(f, managed, nothing, false)
     # the last lease may have ended in the meantime, in which case `unlease!` might not have
     # seen `f`. whoever takes it from `pending` first calls it.
     (Base.@atomic managed.leases) > 0 && return
-    f = Base.@atomicswap managed.pending = nothing
-    f === nothing && return
+    action = Base.@atomicswap managed.pending = nothing
+    action === nothing || run_release(action::ReleaseAction)
+    return
   end
   f(managed)
   return
