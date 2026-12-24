@@ -63,7 +63,7 @@ Compile a function for the given backend. Returns an [`AbstractKernel`](@ref)
 callable as `kernel(args...; launch_kwargs...)` to launch on the GPU. The
 default implementation for [`LLVMBackend`](@ref) is [`cufunction`](@ref).
 """
-kernel_compile(::LLVMBackend, f::F, tt::TT=Tuple{}; kwargs...) where {F,TT} =
+@inline kernel_compile(::LLVMBackend, f::F, tt::TT=Tuple{}; kwargs...) where {F,TT} =
     cufunction(f, tt; kwargs...)
 
 
@@ -1018,15 +1018,23 @@ The output of this function is automatically cached, i.e. you can simply call `c
 in a hot path without degrading performance. New code will be generated automatically, when
 when function changes, or when different types or keyword arguments are provided.
 """
-function cufunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
+@inline function cufunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
     kw = values(kwargs)
+    # (inlined, so that `lookup_prebuilt` sees constant options)
+    res = lookup_prebuilt(F, tt, kw)
+    res isa String && throw(ArgumentError(res))
+    linked = res === nothing ? lookup_kernel(F, tt, kw) :
+                               Base.@lock(cufunction_lock, link_results(res, nothing))
+    return HostKernel{F,tt}(f, linked.fun, linked.state, linked.param_spill)
+end
+
+function lookup_kernel(::Type{F}, tt::TT, kw::NamedTuple) where {F,TT}
     # (the cache keeps the keywords as its key, so it can't hold on to a mutable flag vector)
     if haskey(kw, :ptxas_flags)
         kw = merge(kw, (; ptxas_flags=ptxas_flags_tuple(kw.ptxas_flags)))
     end
-    linked = GPUCompiler.cached_lookup(KernelLinker(F, tt, kw), LinkedKernel, F, tt,
-                                       (context(), kw))
-    return HostKernel{F,tt}(f, linked.fun, linked.state, linked.param_spill)
+    return GPUCompiler.cached_lookup(KernelLinker(F, tt, kw), LinkedKernel, F, tt,
+                                     (context(), kw))
 end
 
 # a kernel loaded in a context, as `cufunction` caches it
@@ -1064,28 +1072,32 @@ function cufunction_link(source::Core.MethodInstance; kwargs...)
     Base.@lock cufunction_lock begin
         # look up (or generate) the compilation artifacts for this function
         res = compile_or_lookup(job)::CUDACompilerResults
-
-        # resolve the `CuFunction` and its state for the active context. these are
-        # session-local, so they live in the results struct's linear cache rather than being
-        # persisted; the scan is almost always over a single entry (one `===` comparison).
-        ctx = cuda.context
-        for (cached_ctx, fun, state) in res.kernels
-            cached_ctx === ctx && return LinkedKernel(fun, state, res.param_spill)
-        end
-        fun = link_kernel(res.image::Vector{UInt8}, res.entry::String, res.relocations)
-        record_link!()
-        exception_info, exception_sites = create_exceptions!(fun.mod, res.exception_sites)
-        hostcall = res.hostcall_targets === nothing ? null_hostcall_client :
-                                                      hostcall_link!(fun, res.hostcall_targets)
-        state = KernelState(exception_info, hostcall, exception_sites, UInt32(0))
-        # don't cache session-local handles while generating output: the results struct
-        # is serialized into the package image along with its CodeInstance, and the
-        # handles would come back dangling.
-        if ccall(:jl_generating_output, Cint, ()) != 1
-            push!(res.kernels, (ctx, fun, state))
-        end
-        return LinkedKernel(fun, state, res.param_spill)
+        return link_results(res, res.hostcall_targets)
     end
+end
+
+# resolve the `CuFunction` and its state for the active context. these are session-local,
+# so they live in the results struct's linear cache rather than being persisted; the scan is
+# almost always over a single entry (one `===` comparison). must hold `cufunction_lock`;
+# prebuilt kernels pass no `hostcall_targets`.
+function link_results(res::CUDACompilerResults, hostcall_targets)
+    ctx = context()
+    for (cached_ctx, fun, state) in res.kernels
+        cached_ctx === ctx && return LinkedKernel(fun, state, res.param_spill)
+    end
+    fun = link_kernel(res.image::Vector{UInt8}, res.entry::String, res.relocations)
+    record_link!()
+    exception_info, exception_sites = create_exceptions!(fun.mod, res.exception_sites)
+    hostcall = hostcall_targets === nothing ? null_hostcall_client :
+                                              hostcall_link!(fun, hostcall_targets)
+    state = KernelState(exception_info, hostcall, exception_sites, UInt32(0))
+    # don't cache session-local handles while generating output: the results struct
+    # is serialized into the package image along with its CodeInstance, and the
+    # handles would come back dangling.
+    if ccall(:jl_generating_output, Cint, ()) != 1
+        push!(res.kernels, (ctx, fun, state))
+    end
+    return LinkedKernel(fun, state, res.param_spill)
 end
 
 # task-local RNG for kernel launch seeds, so that launching a kernel does not
