@@ -6,6 +6,9 @@
 #      `functional()` API that allows checking for successfull initialization.
 # TODO: once we have conditional dependencies, remove this complexity and have __init__ fail
 
+# set by `__init__`, and undefined if CUDA is disabled
+global libcuda::String
+
 const _initialized = Ref{Bool}(false)
 const _initialization_error = Ref{String}()
 
@@ -55,7 +58,7 @@ function __init__()
     # check that we have a driver. CUDA_Driver_jll defines `libcuda` on every platform,
     # also where it ships no artifact, in which case it names the system driver; its
     # `__init__` may have replaced it with a bundled forwards-compatible driver.
-    global libcuda = CUDA_Driver_jll.libcuda
+    global libcuda = CUDA_Driver_jll.libcuda::String
     if Libdl.dlopen(libcuda; throw_error=false) === nothing
         _initialization_error[] = "CUDA driver not found"
         return

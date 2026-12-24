@@ -131,6 +131,14 @@ function slow_sum(out, a, cycles)
     return
 end
 
+@testset "unaligned arrays" begin
+    a = CuArray{Float32}(undef, 2)
+    GC.@preserve a begin
+        b = unsafe_wrap(CuArray, pointer(a) + 2, 1)
+        @test_throws ["at address 0x", "requires 4-byte alignment"] cudaconvert(b)
+    end
+end
+
 @testset "unsafe_wrap" begin
     # isbits unions keep selector bytes past the wrapped memory
     let a = CuArray(Union{Int,Nothing}[1, nothing])
