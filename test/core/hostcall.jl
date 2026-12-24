@@ -613,8 +613,11 @@ end
             end
             end
             """)
+        # append to the load path: Julia only looks for preferences in the workspace root of the
+        # first entry. without them, the subprocess would overwrite the CUDACore package image
+        # that other test workers load
         script = """
-            pushfirst!(LOAD_PATH, $(repr(dir)))
+            push!(LOAD_PATH, $(repr(dir)))
             using CUDA, HostcallPrecompTest
             using CUDACore: GPUCompiler, methodinstance, CompilerJob, compiler_config
             # the image, with its hostcall targets, must come from the package image
