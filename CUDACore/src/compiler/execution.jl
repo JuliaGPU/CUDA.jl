@@ -523,15 +523,7 @@ end
 # dispatching dynamically for every memory
 @inline function foreach_managed(f::F, managed) where {F}
     for memory in managed
-        if memory isa Managed{DeviceMemory}
-            f(memory)
-        elseif memory isa Managed{UnifiedMemory}
-            f(memory)
-        elseif memory isa Managed{HostMemory}
-            f(memory)
-        else
-            f(memory)
-        end
+        f(memory::Union{Managed{DeviceMemory},Managed{UnifiedMemory},Managed{HostMemory}})
     end
 end
 
@@ -542,6 +534,11 @@ function managed_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     # tasks that are part of a capture submit while holding its lock (see `CaptureScope`)
     current_capture_scope() === nothing ||
         return scoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
+    return unscoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
+end
+
+# (also called by `scoped_kernel_launch`, so not inlined)
+@noinline function unscoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     isempty(managed) && return kernel_launch(backend, kernel, arguments; kwargs...)
     target_stream = haskey(kwargs, :stream) ? kwargs[:stream] : stream()
     acquired = acquire_kernel_managed(managed, target_stream)
@@ -583,17 +580,12 @@ end
     return
 end
 
-# (not specialized, nor inferred for the arguments, as it would be compiled for every
-# kernel, but only used by tasks that are part of a capture)
-@noinline Base.@nospecializeinfer function scoped_kernel_launch(
-        @nospecialize(backend), @nospecialize(kernel), @nospecialize(arguments), managed;
-        kwargs...)
+# (only used by tasks that are part of a capture; compiled for every kernel, but only wraps
+# the launch that `unscoped_kernel_launch` compiles anyway)
+@noinline function scoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     target_stream = haskey(kwargs, :stream) ? kwargs[:stream] : stream()
     capture_submission(target_stream) do
-        isempty(managed) && return kernel_launch(backend, kernel, arguments; kwargs...)
-        with_managed(managed; stream=target_stream) do
-            kernel_launch(backend, kernel, arguments; kwargs...)
-        end
+        unscoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
     end
 end
 
@@ -825,7 +817,8 @@ end
 # pointer to a copy in device memory. kept out of line and not specialized, as this doesn't
 # depend on the argument types.
 @noinline function launch_spilled(f::CuFunction, params::Ptr{Ptr{Cvoid}}, nparams::Int,
-                                  plan::GPUCompiler.ParamSpillPlan, @nospecialize(slots::Tuple);
+                                  plan::GPUCompiler.ParamSpillPlan,
+                                  @nospecialize(slots::Tuple{Vararg{Tuple{Int,Int}}});
                                   stream::CuStream=stream(), kwargs...)
     # lay out the copies in a single allocation
     offsets = Vector{Int}(undef, length(plan.spilled))
@@ -854,24 +847,24 @@ end
     check_owned(stream)
     buf = pool_alloc(DeviceMemory, nbytes, (; active_state()..., stream))
     try
+        base = convert(CuPtr{UInt8}, buf.mem)
+        # (allocations are aligned to at least 256 bytes)
+        for (i, param) in enumerate(plan.spilled)
+            UInt(base + offsets[i]) % param.align == 0 ||
+                error("Cannot align an argument to $(param.align) bytes")
+        end
+        pointers = Vector{Ptr{Cvoid}}(undef, nparams)
+        unsafe_copyto!(pointer(pointers), params, nparams)
+        copies = Vector{CuPtr{Cvoid}}(undef, length(plan.spilled))
+        for (i, param) in enumerate(plan.spilled)
+            copies[i] = base + offsets[i]
+            pointers[slots[param.position][1]] = pointer(copies, i)
+        end
+        # (the closure only captures what is inferred: not `slots`, nor the reassigned `nbytes`)
         with_ordered_managed((buf,); stream) do
-            base = convert(CuPtr{UInt8}, buf.mem)
-            # (allocations are aligned to at least 256 bytes)
-            for (i, param) in enumerate(plan.spilled)
-                UInt(base + offsets[i]) % param.align == 0 ||
-                    error("Cannot align an argument to $(param.align) bytes")
-            end
             # (the driver stages pageable memory before the copy returns, as the copy of
             # an `Array` to a `CuArray` relies on, so `host` doesn't need to outlive this)
-            GC.@preserve host unsafe_copyto!(base, pointer(host), nbytes; stream, async=true)
-
-            pointers = Vector{Ptr{Cvoid}}(undef, nparams)
-            unsafe_copyto!(pointer(pointers), params, nparams)
-            copies = Vector{CuPtr{Cvoid}}(undef, length(plan.spilled))
-            for (i, param) in enumerate(plan.spilled)
-                copies[i] = base + offsets[i]
-                pointers[slots[param.position][1]] = pointer(copies, i)
-            end
+            GC.@preserve host unsafe_copyto!(base, pointer(host), length(host); stream, async=true)
             GC.@preserve pointers copies begin
                 launch_packed(f, pointer(pointers); stream, kwargs...)
             end
