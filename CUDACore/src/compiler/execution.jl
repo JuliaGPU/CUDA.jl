@@ -825,7 +825,8 @@ end
 # pointer to a copy in device memory. kept out of line and not specialized, as this doesn't
 # depend on the argument types.
 @noinline function launch_spilled(f::CuFunction, params::Ptr{Ptr{Cvoid}}, nparams::Int,
-                                  plan::GPUCompiler.ParamSpillPlan, @nospecialize(slots::Tuple);
+                                  plan::GPUCompiler.ParamSpillPlan,
+                                  @nospecialize(slots::Tuple{Vararg{Tuple{Int,Int}}});
                                   stream::CuStream=stream(), kwargs...)
     # lay out the copies in a single allocation
     offsets = Vector{Int}(undef, length(plan.spilled))
@@ -854,24 +855,24 @@ end
     check_owned(stream)
     buf = pool_alloc(DeviceMemory, nbytes, (; active_state()..., stream))
     try
+        base = convert(CuPtr{UInt8}, buf.mem)
+        # (allocations are aligned to at least 256 bytes)
+        for (i, param) in enumerate(plan.spilled)
+            UInt(base + offsets[i]) % param.align == 0 ||
+                error("Cannot align an argument to $(param.align) bytes")
+        end
+        pointers = Vector{Ptr{Cvoid}}(undef, nparams)
+        unsafe_copyto!(pointer(pointers), params, nparams)
+        copies = Vector{CuPtr{Cvoid}}(undef, length(plan.spilled))
+        for (i, param) in enumerate(plan.spilled)
+            copies[i] = base + offsets[i]
+            pointers[slots[param.position][1]] = pointer(copies, i)
+        end
+        # (the closure only captures what is inferred: not `slots`, nor the reassigned `nbytes`)
         with_ordered_managed((buf,); stream) do
-            base = convert(CuPtr{UInt8}, buf.mem)
-            # (allocations are aligned to at least 256 bytes)
-            for (i, param) in enumerate(plan.spilled)
-                UInt(base + offsets[i]) % param.align == 0 ||
-                    error("Cannot align an argument to $(param.align) bytes")
-            end
             # (the driver stages pageable memory before the copy returns, as the copy of
             # an `Array` to a `CuArray` relies on, so `host` doesn't need to outlive this)
-            GC.@preserve host unsafe_copyto!(base, pointer(host), nbytes; stream, async=true)
-
-            pointers = Vector{Ptr{Cvoid}}(undef, nparams)
-            unsafe_copyto!(pointer(pointers), params, nparams)
-            copies = Vector{CuPtr{Cvoid}}(undef, length(plan.spilled))
-            for (i, param) in enumerate(plan.spilled)
-                copies[i] = base + offsets[i]
-                pointers[slots[param.position][1]] = pointer(copies, i)
-            end
+            GC.@preserve host unsafe_copyto!(base, pointer(host), length(host); stream, async=true)
             GC.@preserve pointers copies begin
                 launch_packed(f, pointer(pointers); stream, kwargs...)
             end
