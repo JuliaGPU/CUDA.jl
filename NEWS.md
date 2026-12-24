@@ -15,7 +15,7 @@ are listed as subsections of the minor release they belong to.
 
 ## v6.7 (unreleased)
 
-Requires GPUCompiler 2.31 and GPUToolbox 3.10.
+Requires GPUArrays 12.5, GPUCompiler 2.31 and GPUToolbox 3.10.
 
 Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
 returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
@@ -100,6 +100,12 @@ when kernels print a lot
   `gesvdjBatched!` return `V`. `geev!(A, W, VL, VR)` can return complex eigenvectors for a
   real matrix. The new `syevj!` wraps the Jacobi eigenvalue solver.
 - `randexp` in kernels is faster: 30% lower kernel time in a benchmark on an RTX 5080.
+- `CuArray{T}(x)` and `convert(CuArray{T}, x)` of a `CuArray` (or a view, transpose,
+  `Symmetric`, `Hermitian` or triangular wrapper of one) with another element type
+  convert on the GPU instead of copying through host memory: 0.8 ms instead of 190 ms
+  for a 4096×4096 `Float32` matrix converted to `Float64` on an RTX 5080. A value that
+  doesn't fit the new element type now raises a kernel exception, as broadcasting
+  `T.(x)` does, instead of an `InexactError`.
 
 *Bug fixes*:
 

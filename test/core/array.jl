@@ -57,6 +57,34 @@ using ChainRulesCore: add!!, is_inplaceable_destination
     @test collect(CUDA.zeros(typ, 2, 2)) == zeros(typ, 2, 2)
     @test collect(CUDA.ones(typ, 2, 2)) == ones(typ, 2, 2)
   end
+
+  # converting the eltype of a device array
+  let a = rand(Float32, 4, 5), xs = CuArray(a)
+    for T in (Float64, Float16, ComplexF32, Union{Nothing,Float32})
+      @test CuArray{T}(xs) isa CuMatrix{T}
+      @test Array(CuArray{T}(xs)) == convert(Array{T}, a)
+      @test Array(convert(CuArray{T}, xs)) == convert(Array{T}, a)
+    end
+    @test Array(CuArray{Float64}(transpose(xs))) == Float64.(transpose(a))
+    @test Array(CuArray{Float64}(view(xs, 1:2:4, 2:3))) == Float64.(a[1:2:4, 2:3])
+    @test Array(CuVector{Int32}(CuArray(Float32[1, 2, 3]))) == Int32[1, 2, 3]
+    @test is_unified(CuArray{Float64}(cu(a; unified=true)))
+    let m = a[1:4, 1:4], xm = CuArray(m)
+      for W in (Symmetric, Hermitian, UpperTriangular, LowerTriangular,
+                UnitUpperTriangular, UnitLowerTriangular), T in (Float32, Float64, ComplexF32)
+        @test Array(CuArray{T}(W(xm))) == convert(Array{T}, W(m))
+        @test Array(convert(CuArray{T}, W(xm))) == convert(Array{T}, W(m))
+      end
+    end
+
+    # without staging through the host. `@allocated` counts the whole process,
+    # including other threads and finalizers run by a GC during the conversion,
+    # so take the best of a few runs.
+    big = CUDA.rand(Float32, 2^20)
+    convert_allocs(x) = @allocated CuArray{Float64}(x)
+    convert_allocs(big)
+    @test minimum(_ -> convert_allocs(big), 1:5) < sizeof(big)
+  end
 end
 
 mutable struct MyBadType

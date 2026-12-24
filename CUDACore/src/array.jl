@@ -495,6 +495,13 @@ const AnyCuVecOrMat{T} = Union{AnyCuVector{T}, AnyCuMatrix{T}}
   return A
 end
 
+# converting the elements of a device array happens on the device
+@inline function CuArray{T,N,M}(xs::AnyCuArray{<:Any,N}) where {T,N,M}
+  A = CuArray{T,N,M}(undef, size(xs))
+  copyto!(A, xs)
+  return A
+end
+
 @inline CuArray{T,N}(xs::AbstractArray{<:Any,N}) where {T,N} =
   CuArray{T,N,default_memory}(xs)
 
