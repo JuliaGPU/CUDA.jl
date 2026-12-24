@@ -123,9 +123,7 @@ function purge_resources!()
         # stream) may put memory in a cache, and purging a cache may hold resources again,
         # so do this before and after purging the caches.
         purge!(resource_holds)
-        foreach_reclaimable() do resource
-            resource === resource_holds || purge!(resource)
-        end
+        foreach_reclaimable(purge!)
         purge!(resource_holds)
     end
 end

@@ -32,7 +32,8 @@ Destroy idle cached resources owned by `r`. Default: do nothing.
 """
 purge!(::Reclaimable) = nothing
 
-const reclaimables = Reclaimable[]
+# with pointers to `drop!(r)` and `purge!(r)`, see `release_call`
+const reclaimables = Tuple{Reclaimable,Ptr{Cvoid},Ptr{Cvoid}}[]
 const reclaimables_lock = ReentrantLock()
 
 """
@@ -44,7 +45,8 @@ Idempotent; returns `r`. Call from the owning package's `__init__`
 """
 function register_reclaimable!(r::Reclaimable)
     @lock reclaimables_lock begin
-        r in reclaimables || push!(reclaimables, r)
+        any(entry -> entry[1] === r, reclaimables) ||
+            push!(reclaimables, (r, release_call(drop!, r), release_call(purge!, r)))
     end
     return r
 end
@@ -52,11 +54,12 @@ end
 # Snapshot the registry under the lock, then run callbacks unlocked
 # (Base.atexit-style): callbacks may take a while and may transitively
 # trigger reclaim, so we don't want to hold the lock across them.
-function foreach_reclaimable(f)
+function foreach_reclaimable(f::F) where {F}
     snapshot = @lock reclaimables_lock copy(reclaimables)
-    for r in snapshot
+    for (r, drop, purge) in snapshot
         try
-            f(r)
+            f === drop!  ? call_release(drop, f, r) :
+            f === purge! ? call_release(purge, f, r) : f(r)
         catch ex
             @error "reclaim callback failed" type=typeof(r) exception=(ex, catch_backtrace())
         end

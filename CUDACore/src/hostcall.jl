@@ -132,6 +132,7 @@ function hostcall_link!(fun::CuFunction, targets::Vector{Type})
     # don't start the server thread in a process that generates a package image: the kernel
     # can't be launched there (see `hostcall_launch`)
     ccall(:jl_generating_output, Cint, ()) != 0 && return null_hostcall_client
+    hostcall_handler[] = hostcall_handler_pointer()
     register_hostcall_targets!(targets)
     return hostcall_area(fun.mod.ctx).client
 end
@@ -364,7 +365,7 @@ function handle_queued_hostcalls_locked(queued::Int)
                 end
             end
             # in the latest world, like `invokelatest`
-            Base.invokelatest(handle_hostcalls, batch)
+            ccall(hostcall_handler[], Cvoid, (Any,), batch)
         end
     finally
         if caller_ctx !== nothing
@@ -375,6 +376,9 @@ function handle_queued_hostcalls_locked(queued::Int)
     end
     return
 end
+
+# set when linking a kernel that makes hostcalls, so other programs don't contain the handler
+const hostcall_handler = Ref(C_NULL)
 
 function handle_hostcalls(batch::HostcallQueue)
     for (area, target, payload) in batch
@@ -391,6 +395,7 @@ function handle_hostcalls(batch::HostcallQueue)
     end
     return
 end
+hostcall_handler_pointer() = @cfunction(handle_hostcalls, Cvoid, (Ref{HostcallQueue},))
 
 
 ## servicing a port
