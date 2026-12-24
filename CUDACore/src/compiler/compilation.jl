@@ -244,8 +244,21 @@ function compiler_config(dev; kwargs...)
     h = hash(dev, hash(values(kwargs)))
     Base.@lock compiler_config_lock begin
         get!(_compiler_configs, h) do
+            check_ptxas_support(dev)
             _compiler_config(dev; kwargs...)
         end
+    end
+end
+
+# warn if ptxas can't target the device. this runs ptxas, so isn't part of creating a context,
+# which has to work without a compiler. the `_id` matches that of the errors about old devices
+# in `create_context`, so that those devices don't get this warning too.
+function check_ptxas_support(dev::CuDevice)
+    if !in(capability(dev), ptxas_compat().cap)
+        @warn("""Your $(name(dev)) GPU (compute capability $(capability(dev).major).$(capability(dev).minor)) is not fully supported by CUDA $(compiler_version().major).$(compiler_version().minor).
+                 Some functionality may be broken. Ensure you are using the latest version of CUDA.jl in combination with an up-to-date NVIDIA driver.
+                 If that does not help, please file an issue to add support for the latest CUDA toolkit.""",
+              maxlog=1, _id=deviceid(dev)+1)
     end
 end
 
