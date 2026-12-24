@@ -69,7 +69,9 @@ mutable struct Managed{M}
   Base.@atomic leases::Int
   Base.@atomic pending::Any
 
-  function Managed(mem::AbstractMemory; stream = CUDACore.stream(), owned_allocation = false)
+  # (code that uses managed memory only handles these kinds, see `foreach_managed`)
+  function Managed(mem::Union{DeviceMemory,UnifiedMemory,HostMemory};
+                   stream = CUDACore.stream(), owned_allocation = false)
     # our unified allocations start out attached to the host (see `alloc_unified`)
     attachment = owned_allocation && mem isa UnifiedMemory && !mem.pooled &&
                  !concurrent_managed_access(device(mem.ctx)) ? HOST_ATTACHED : UNTRACKED
