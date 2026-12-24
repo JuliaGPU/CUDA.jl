@@ -25,8 +25,9 @@ mutable struct StreamOrder
 
     # work submitted to this stream from now on is ordered after the accesses to other
     # streams up to these epochs, because the stream waited for an event covering them.
-    # weakly keyed, as there's nothing to learn about streams that are gone.
-    const waited::WeakKeyDict{StreamOrder,UInt64}
+    # weak references, as there's nothing to learn about streams that are gone. protected by
+    # the lock. (not a `WeakKeyDict`, which `juliac --trim` can't compile)
+    const waited::Vector{Pair{WeakRef,UInt64}}
 
     # an event to make other streams wait for this one, created when first needed. the lock
     # is held from recording the event until the other stream waited for it. (a `CuEvent`,
@@ -42,8 +43,8 @@ mutable struct StreamOrder
 
     const lock::ReentrantLock
 
-    StreamOrder() = new(1, 0, nothing, false, WeakKeyDict{StreamOrder,UInt64}(), nothing,
-                        nothing, ReentrantLock())
+    StreamOrder() = new(1, 0, nothing, false, Pair{WeakRef,UInt64}[], nothing, nothing,
+                        ReentrantLock())
 end
 
 current_epoch(order::StreamOrder) = Base.@atomic order.epoch
@@ -88,16 +89,25 @@ is_completed(order::StreamOrder, epoch::UInt64) = epoch <= Base.@atomic order.co
 
 # record that work submitted to `order` from now on runs after `source`'s accesses up to `epoch`
 function mark_ordered!(order::StreamOrder, source::StreamOrder, epoch::UInt64)
-    Base.@lock order.waited begin
-        order.waited[source] = max(get(order.waited, source, UInt64(0)), epoch)
+    Base.@lock order.lock begin
+        waited = order.waited
+        i = findfirst(((ref, _),) -> ref.value === source, waited)
+        if i === nothing
+            # forget about streams that are gone
+            filter!(((ref, _),) -> ref.value !== nothing, waited)
+            push!(waited, WeakRef(source) => epoch)
+        else
+            ref, previous = waited[i]
+            waited[i] = ref => max(previous, epoch)
+        end
     end
     return
 end
 
 # whether work submitted to `order` now runs after `source`'s accesses up to `epoch`
 function is_ordered(order::StreamOrder, source::StreamOrder, epoch::UInt64)
-    Base.@lock order.waited begin
-        epoch <= get(order.waited, source, UInt64(0))
+    Base.@lock order.lock begin
+        any(((ref, covered),) -> ref.value === source && epoch <= covered, order.waited)
     end
 end
 

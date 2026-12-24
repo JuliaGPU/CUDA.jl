@@ -67,7 +67,8 @@ end
 end_capture() = (Threads.atomic_sub!(active_captures, 1); nothing)
 
 # run `f`, which releases resources, unless a capture is in progress. returns whether it ran.
-function releasing(f; blocking::Bool=false)
+# (specialized on `f`, which the method that handles keyword arguments only passes on)
+function releasing(f::F; blocking::Bool=false) where {F}
   GC.in_finalizer() && return false
   @lock capture_lock begin
     active_captures[] == 0 || return false

@@ -133,9 +133,9 @@ function __init__()
         return
     end
     # finally, initialize CUDA
-    try
-        cuInit(0)
-    catch err
+    res = unchecked_cuInit(0)
+    if res != SUCCESS
+        err = CuError(res, driver_log())
         _initialization_error[] = "CUDA initialization failed: " * sprint(showerror, err)
         return
     end
