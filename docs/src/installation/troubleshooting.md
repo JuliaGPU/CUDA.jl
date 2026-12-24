@@ -20,10 +20,11 @@ by CUDA.jl or a library, together with library API traces. Refer to [Logging](@r
 selecting individual libraries and collecting logs when the process crashes.
 
 
-## UndefVarError: libcuda not defined
+## CUDA driver not found
 
-This means that CUDA.jl could not find a suitable CUDA driver. For more information,
-re-run with the `JULIA_DEBUG` environment variable set to `CUDA_Driver_jll`.
+This means that CUDA.jl could not load a CUDA driver. Calling the driver directly then fails
+with `could not load library "libcuda.so.1"`. For more information, re-run with the
+`JULIA_DEBUG` environment variable set to `CUDA_Driver_jll`.
 
 
 ## UNKNOWN_ERROR(999)
