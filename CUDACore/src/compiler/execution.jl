@@ -523,15 +523,7 @@ end
 # dispatching dynamically for every memory
 @inline function foreach_managed(f::F, managed) where {F}
     for memory in managed
-        if memory isa Managed{DeviceMemory}
-            f(memory)
-        elseif memory isa Managed{UnifiedMemory}
-            f(memory)
-        elseif memory isa Managed{HostMemory}
-            f(memory)
-        else
-            f(memory)
-        end
+        f(memory::Union{Managed{DeviceMemory},Managed{UnifiedMemory},Managed{HostMemory}})
     end
 end
 
