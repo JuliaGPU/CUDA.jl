@@ -5,6 +5,8 @@ using cuDNN:
     cudnnBackendAttributeName_t,
     cudnnDataType_t,
     CUDNN_BACKEND_TENSOR_DESCRIPTOR,
+    CUDNN_BACKEND_VARIANT_PACK_DESCRIPTOR,
+    CUDNN_BACKEND_EXECUTION_PLAN_DESCRIPTOR,
     CUDNN_DATA_FLOAT
 
 @testset "version" begin
@@ -19,6 +21,19 @@ d = BackendDescriptor(CUDNN_BACKEND_TENSOR_DESCRIPTOR)
 unsafe_destroy!(d)
 @test unsafe_destroy!(d) === nothing
 @test Base.finalize(d) === nothing
+
+@testset "releasing descriptors" begin
+    variants = BackendDescriptor(CUDNN_BACKEND_VARIANT_PACK_DESCRIPTOR)
+    plan = BackendDescriptor(CUDNN_BACKEND_EXECUTION_PLAN_DESCRIPTOR)
+    finalize(variants)
+    finalize(plan)
+    CUDACore.pool_status(devnull)   # releases what doesn't need to wait for the GPU
+    @test variants.ptr == C_NULL
+    # destroying a plan waits for running kernels, so only happens when reclaiming memory
+    @test plan.ptr != C_NULL
+    CUDACore.reclaim()
+    @test plan.ptr == C_NULL
+end
 
 @test Set(values(cuDNN.attribute_names)) == Set(instances(cudnnBackendAttributeName_t))
 
