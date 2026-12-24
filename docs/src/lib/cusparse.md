@@ -11,7 +11,11 @@ three levels:
   [`CuSparseMatrixCSC`](@ref), [`CuSparseMatrixCOO`](@ref) and
   [`CuSparseMatrixBSR`](@ref), work with `SparseArrays` and `LinearAlgebra`: convert from
   and to `SparseMatrixCSC` and `CuMatrix`, broadcast, multiply with `*` and `mul!`, add,
-  and solve triangular systems with `ldiv!`. This should be the first choice.
+  and solve triangular systems with `ldiv!`. This should be the first choice. Except for BSR,
+  these are the [sparse arrays of GPUArrays.jl](https://juliagpu.github.io/GPUArrays.jl/stable/interface/#Sparse-arrays)
+  with `CuVector` storage. GPUArrays.jl implements operations like indexing, broadcasting and
+  multiplication with portable kernels. CUDA.jl uses cuSPARSE for the products, triangular
+  solves and conversions between CSR and CSC that it supports.
 - The functions documented below wrap individual cuSPARSE routines, for when more control
   is needed. They are named after the operation they compute, as in BLAS, or after the
   cuSPARSE routine.

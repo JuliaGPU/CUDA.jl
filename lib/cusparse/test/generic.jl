@@ -443,13 +443,21 @@ if cuSPARSE.version() >= v"11"
                         dF = gemm(transa, transb, alpha, dA, dB, beta, dE, algo, same_pattern=false)
                         @test F ≈ SparseMatrixCSC(dF)
 
-                        # not same pattern
+                        # the destination has a different sparsity pattern from the product
                         G = sprand(T, 25, 35, 0.4)
                         dG = SparseMatrixType(G)
-                        @test_throws ErrorException("AB and C must have the same sparsity pattern.") gemm!(transa, transb, gamma, dA, dB, beta, dG, algo)
+                        gemm!(transa, transb, gamma, dA, dB, beta, dG, algo)
+                        @test gamma * opa(A) * opb(B) + beta * G ≈ SparseMatrixCSC(dG)
+                        dG = SparseMatrixType(G)
                         gemm!(transa, transb, gamma, dA, dB, zero(T), dG, algo)
                         H = gamma * opa(A) * opa(B) + zero(T) * G
                         @test H ≈ SparseMatrixCSC(dG)
+
+                        # zero-based indices
+                        zero_based(x) = cuSPARSE.shift_indices(x, -1)
+                        dG = zero_based(SparseMatrixType(G))
+                        gemm!(transa, transb, gamma, zero_based(dA), zero_based(dB), beta, dG, algo; index='Z')
+                        @test gamma * opa(A) * opb(B) + beta * G ≈ SparseMatrixCSC(cuSPARSE.shift_indices(dG, 1))
                     end
                 end
                 if SparseMatrixType == CuSparseMatrixCSR
@@ -462,6 +470,32 @@ if cuSPARSE.version() >= v"11"
                     @test_throws ArgumentError("Sparse matrix-matrix multiplication only supports transa (T) = 'N' and transb (C) = 'N'") gemm!('T', 'C', one(T), dA, dB, zero(T), dC, algo)
                 end
             end
+        end
+
+        @testset "gemm! $SparseMatrixType" begin
+            unified(A) = adapt(CuArray{Float32,1,CUDACore.UnifiedMemory}, A)
+            A, B, C = sprand(Float32, 8, 6, 0.4), sprand(Float32, 6, 7, 0.4), sprand(Float32, 8, 7, 0.4)
+            dA, dB, dC = SparseMatrixType(A), SparseMatrixType(B), unified(SparseMatrixType(C))
+            gemm!('N', 'N', 1, dA, dB, 1, dC)
+            @test nonzeros(dC) isa CuVector{Float32, CUDACore.UnifiedMemory}
+            @test SparseMatrixCSC(dC) ≈ A * B + C
+
+            # 64-bit indices
+            wide(x) = SparseMatrixType{Float32,Int64}(x)
+            @test SparseMatrixCSC(gemm('N', 'N', 1, wide(A), wide(B))) ≈ A * B
+            @test SparseMatrixCSC(gemm!('N', 'N', 1, wide(A), wide(B), 2, wide(C))) ≈ A * B + 2C
+            @test SparseMatrixCSC(gemm('N', 'N', 1, wide(A), wide(B), 2, wide(C))) ≈ A * B + 2C
+
+            # beta is converted to the element type, here to 1
+            one_by_one(x) = SparseMatrixType(sparse([1], [1], [x]))
+            dC = one_by_one(1f0)
+            gemm!('N', 'N', 1f0, one_by_one(-1f0), one_by_one(1f0), 1 + 2.0^-24, dC)
+            @test iszero(Array(dC))
+
+            # implicit zeros stay zero, also when beta isn't finite
+            dC = SparseMatrixType(sparse(Float32[1 0; 0 1]))
+            gemm!('N', 'N', 1f0, copy(dC), copy(dC), Inf32, dC)
+            @test Array(dC) == Float32[Inf 0; 0 Inf]
         end
 
         @testset "gemv $T" for T in [Float32, Float64, ComplexF32, ComplexF64]
@@ -528,4 +562,14 @@ if cuSPARSE.version() < v"11"
             @test_throws "SpMM operand layouts require cuSPARSE 11" mm!('N', transb, 1f0, A, b, 0f0, c)
         end
     end
+end
+
+@testset "axpby with $Tx and $Ty indices" for (Tx, Ty) in ((Int32, Int32), (Int32, Int64), (Int64, Int32), (Int64, Int64), (Int8, Int8))
+    x, y = sprand(Float32, 20, 0.4), sprand(Float32, 20, 0.4)
+    dx, dy = CuSparseVector{Float32,Tx}(x), CuSparseVector{Float32,Ty}(y)
+    dz = cuSPARSE.axpby(2, dx, 3, dy)
+    @test dz isa CuSparseVector{Float32, promote_type(Int32, Tx, Ty)}
+    @test SparseVector(dz) ≈ 2x + 3y
+    dz = cuSPARSE.axpby(2, cuSPARSE.shift_indices(dx, -1), 3, cuSPARSE.shift_indices(dy, -1); index='Z')
+    @test SparseVector(cuSPARSE.shift_indices(dz, 1)) ≈ 2x + 3y
 end

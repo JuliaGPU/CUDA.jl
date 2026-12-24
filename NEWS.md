@@ -15,7 +15,11 @@ are listed as subsections of the minor release they belong to.
 
 ## v6.7 (unreleased)
 
-Requires GPUArrays 12.5, GPUCompiler 2.31 and GPUToolbox 3.10.
+Requires GPUArrays 13, GPUCompiler 2.31 and GPUToolbox 3.10.
+
+Sparse vectors and CSR, CSC and COO matrices now use the generic implementation of GPUArrays 13.
+They support more indexing and broadcasting operations, and products with element and index types
+that cuSPARSE doesn't support.
 
 Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
 returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
@@ -37,6 +41,29 @@ when kernels print a lot
 
 *Technically breaking changes*:
 
+- `CuSparseVector`, `CuSparseMatrixCSR`, `CuSparseMatrixCSC` and `CuSparseMatrixCOO` are now
+  aliases of immutable GPUArrays types with `CuVector` storage. `AbstractCuSparseMatrix` is a union,
+  and can no longer be subtyped.
+- The `iPtr` and `nnz` properties of these four types are deprecated. Use
+  `SparseArrays.nonzeroinds(x)` and `nnz(A)`. Assigning to a buffer field is also deprecated, and
+  copies into the existing buffer. Use `nonzeros(A) .= values` to update values, or construct a new
+  array to replace a buffer.
+- Sparse arrays constructed from buffers need sorted and unique indices. COO matrices have to be
+  sorted by row, then by column. Use `sparse(I, J, V, m, n)` or `sparsevec(I, V, n)` to sort entries
+  and combine duplicates. `sort_csr`, `sort_csc` and `sort_coo` only sort them. BSR matrices
+  can't contain duplicate blocks. Previously, some operations supported unsorted or duplicate
+  entries.
+- `sort_coo(A; by=:col)` is deprecated. Sorting by column can leave the rows out of order, and cause
+  conversions of the result to give wrong values. Use `CuSparseMatrixCSC(A)` for column-major storage.
+- Conversions between CSR and COO matrices, and between sparse vectors and matrices with one column,
+  copy buffers that were previously shared.
+- The `action` and `algo` keywords of conversions between CSR and CSC are deprecated and ignored.
+- `mul!` and `gemm!` accept a sparse destination whose sparsity pattern differs from that of the
+  product, and resize its buffers as needed.
+- `norm(A, p)` of a sparse array includes implicit zeros for `p < 0`, like that of a dense array.
+- In kernels, sparse vectors and CSR, CSC and COO matrices use the same GPUArrays types as on the
+  host, with device vectors. Update signatures that refer to `GPUArrays.GPUSparseDevice*`. BSR and
+  batched CSR matrices have separate device types in `cuSPARSE`.
 - Requires KernelInterface 0.5 (and so KernelAbstractions 0.10.10). `KI.sub_group_size`
   was removed: code that needs the warp width on the host gets it from
   `KI.sub_group_sizes(CUDABackend())`, which returns `(32,)`, and requests it when compiling
@@ -59,6 +86,12 @@ when kernels print a lot
 
 *New features*:
 
+- CSR, CSC and COO matrices support arithmetic across formats, and with transposed, `Symmetric`,
+  `Hermitian`, `Diagonal` and `UniformScaling` operands. Other additions include `map`, `dot`,
+  `hcat`, `vcat`, `exp`, `reshape`, `==`, in-place broadcasting, indexing with ranges and masks,
+  `fkeep!`, `dropzeros` and `sparse(I, J, V, m, n, combine)`. See the
+  [GPUArrays documentation](https://juliagpu.github.io/GPUArrays.jl/stable/interface/#Sparse-arrays).
+- Products, including sparse × sparse, also support integer elements and 64-bit indices.
 - Extra command-line flags for `ptxas` can be passed with `@cuda ptxas_flags=...`, or
   for every kernel with CUDACore's `ptxas_flags` preference.
 - WMMA supports `Float64` matrices with the shape 8×8×4 on devices of compute capability
