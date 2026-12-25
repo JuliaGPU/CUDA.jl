@@ -38,6 +38,10 @@ functional() = _initialized[]
 
 const cudaDataType_t = cudaDataType
 
+# set by `__init__`, and undefined if cuBLAS is not available
+global libcublas::String
+global libcublasLt::String
+
 # core library
 include("libcublas.jl")
 include("libcublasLt.jl")
