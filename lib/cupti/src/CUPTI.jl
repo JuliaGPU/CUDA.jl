@@ -27,6 +27,9 @@ using Libdl
 using LLVM: LLVM
 
 
+# set by `__init__`, and undefined if CUPTI is not available
+global libcupti::String
+
 # core library
 include("libcupti.jl")
 

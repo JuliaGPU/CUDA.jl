@@ -31,6 +31,9 @@ functional() = _initialized[]
 
 const cudaDataType_t = cudaDataType
 
+# set by `__init__`, and undefined if cuTensorNet is not available
+global libcutensornet::String
+
 # core library
 include("libcutensornet.jl")
 

@@ -30,6 +30,9 @@ functional() = _initialized[]
 
 const cudaDataType_t = cudaDataType
 
+# set by `__init__`, and undefined if cuTENSOR is not available
+global libcutensor::String
+
 # core library
 include("libcutensor.jl")
 

@@ -29,6 +29,9 @@ Whether cuRAND was loaded and initialized successfully.
 """
 functional() = _initialized[]
 
+# set by `__init__`, and undefined if cuRAND is not available
+global libcurand::String
+
 # core library
 include("libcurand.jl")
 
