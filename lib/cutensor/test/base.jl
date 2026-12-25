@@ -25,4 +25,18 @@ using LinearAlgebra, Random
     @test eltype(ctA) == eltype(A)
 end
 
+@testset "operations don't accumulate resources" begin
+    A = CuArray(rand(Float32, 4, 4))
+    B = similar(A)
+    A_bs = cuTENSOR.CuTensorBS([A], [1, 1], [(4,), (4,)], [(1, 1)], [1, 2])
+
+    held = length(CUDACore.resource_holds.reclaim)
+    plan = cuTENSOR.plan_permutation(A, [1, 2], cuTENSOR.OP_IDENTITY, B, [2, 1])
+    CUDACore.unsafe_free!(plan)     # as operations do after executing their plan
+    foreach(finalize, (plan, cuTENSOR.CuTensorDescriptor(A),
+                       cuTENSOR.CuTensorBSDescriptor(A_bs)))
+    CUDACore.pool_status(devnull)   # releases what doesn't need to wait for the GPU
+    @test length(CUDACore.resource_holds.reclaim) <= held
+end
+
 end

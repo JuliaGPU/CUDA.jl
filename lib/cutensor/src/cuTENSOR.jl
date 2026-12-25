@@ -2,7 +2,7 @@ module cuTENSOR
 
 using CUDACore
 using CUDACore: CUstream, cudaDataType, @gcsafe_ccall, @checked, @enum_without_prefix
-using CUDACore: retry_reclaim, initialize_context, isdebug, resource_finalizer
+using CUDACore: retry_reclaim, initialize_context, isdebug, resource_finalizer, defer_release
 
 using CUDACore.GPUToolbox
 
