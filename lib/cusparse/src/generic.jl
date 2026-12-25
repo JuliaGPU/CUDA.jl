@@ -15,7 +15,7 @@ for (elty, felty) in ((:Int16, :Float16),
         function sparsetodense(coo::CuSparseMatrixCOO{$elty}, index::SparseChar, algo::cusparseSparseToDenseAlg_t=CUSPARSE_SPARSETODENSE_ALG_DEFAULT)
             version() < v"11.3" && throw(ErrorException("This operation is not supported by the current CUDA version."))
             m,n = size(coo)
-            coo_compat = CuSparseMatrixCOO(
+            coo_compat = GPUSparseMatrixCOO(
                 coo.rowInd,
                 coo.colInd,
                 reinterpret($felty, coo.nzVal),
@@ -30,7 +30,7 @@ for (elty, felty) in ((:Int16, :Float16),
                 cusparseSparseToDense_bufferSize(handle(), desc_sparse, desc_dense, algo, out)
                 return out[]
             end
-            with_workspace(bufferSize) do buffer
+            GC.@preserve coo_compat B with_workspace(bufferSize) do buffer
                 cusparseSparseToDense(handle(), desc_sparse, desc_dense, algo, buffer)
             end
             return reinterpret($elty, B)
@@ -38,14 +38,14 @@ for (elty, felty) in ((:Int16, :Float16),
         function sparsetodense(bsr::CuSparseMatrixBSR{$elty}, index::SparseChar, algo::cusparseSparseToDenseAlg_t=CUSPARSE_SPARSETODENSE_ALG_DEFAULT)
             version() < v"11.3" && throw(ErrorException("This operation is not supported by the current CUDA version."))
             m,n = size(bsr)
-            bsr_compat = CuSparseMatrixBSR(
+            bsr_compat = CuSparseMatrixBSR{$felty,eltype(bsr.rowPtr)}(
                 bsr.rowPtr,
                 bsr.colVal,
                 reinterpret($felty, bsr.nzVal),
+                size(bsr),
                 bsr.blockDim,
                 bsr.dir,
-                bsr.nnzb,
-                size(bsr)
+                bsr.nnzb
             )
             B = CuMatrix{$felty}(undef, m, n)
             desc_sparse = CuSparseMatrixDescriptor(bsr_compat, index)
@@ -56,7 +56,7 @@ for (elty, felty) in ((:Int16, :Float16),
                 cusparseSparseToDense_bufferSize(handle(), desc_sparse, desc_dense, algo, out)
                 return out[]
             end
-            with_workspace(bufferSize) do buffer
+            GC.@preserve bsr_compat B with_workspace(bufferSize) do buffer
                 cusparseSparseToDense(handle(), desc_sparse, desc_dense, algo, buffer)
             end
             return reinterpret($elty, B)
@@ -64,7 +64,7 @@ for (elty, felty) in ((:Int16, :Float16),
         function sparsetodense(csr::CuSparseMatrixCSR{$elty}, index::SparseChar, algo::cusparseSparseToDenseAlg_t=CUSPARSE_SPARSETODENSE_ALG_DEFAULT)
             version() < v"11.3" && throw(ErrorException("This operation is not supported by the current CUDA version."))
             m,n = size(csr)
-            csr_compat = CuSparseMatrixCSR(
+            csr_compat = GPUSparseMatrixCSR(
                 csr.rowPtr,
                 csr.colVal,
                 reinterpret($felty, csr.nzVal),
@@ -79,13 +79,13 @@ for (elty, felty) in ((:Int16, :Float16),
                 cusparseSparseToDense_bufferSize(handle(), desc_sparse, desc_dense, algo, out)
                 return out[]
             end
-            with_workspace(bufferSize) do buffer
+            GC.@preserve csr_compat B with_workspace(bufferSize) do buffer
                 cusparseSparseToDense(handle(), desc_sparse, desc_dense, algo, buffer)
             end
             return reinterpret($elty, B)
         end
         function sparsetodense(csc::CuSparseMatrixCSC{$elty}, index::SparseChar, algo::cusparseSparseToDenseAlg_t=CUSPARSE_SPARSETODENSE_ALG_DEFAULT)
-            csc_compat = CuSparseMatrixCSC(
+            csc_compat = GPUSparseMatrixCSC(
                 csc.colPtr,
                 csc.rowVal,
                 reinterpret($felty, csc.nzVal),
@@ -114,7 +114,7 @@ function sparsetodense(A::Union{CuSparseMatrixCSC{T},CuSparseMatrixCSR{T},CuSpar
         cusparseSparseToDense_bufferSize(handle(), desc_sparse, desc_dense, algo, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve A B with_workspace(bufferSize) do buffer
         cusparseSparseToDense(handle(), desc_sparse, desc_dense, algo, buffer)
     end
     return B
@@ -148,7 +148,7 @@ function densetosparse(A::CuMatrix{T}, fmt::Symbol, index::SparseChar, algo::cus
         cusparseDenseToSparse_bufferSize(handle(), desc_dense, desc_sparse, algo, out)
         return out[]
     end
-    return with_workspace(bufferSize) do buffer
+    return GC.@preserve A with_workspace(bufferSize) do buffer
         cusparseDenseToSparse_analysis(handle(), desc_dense, desc_sparse, algo, buffer)
         nnzB = Ref{Int64}()
         cusparseSpMatGetSize(desc_sparse, Ref{Int64}(), Ref{Int64}(), nnzB)
@@ -183,11 +183,11 @@ end
 
 # cuSPARSE has no data type for Bool, so widen the values to one it supports.
 # TODO: cuSPARSE 12 supports CUDA_R_8I, which could carry Bool without widening.
-for (fmt, ptr, ind) in ((:CuSparseMatrixCSC, :colPtr, :rowVal),
-                        (:CuSparseMatrixCSR, :rowPtr, :colVal),
-                        (:CuSparseMatrixCOO, :rowInd, :colInd))
+for (fmt, generic, ptr, ind) in ((:CuSparseMatrixCSC, :GPUSparseMatrixCSC, :colPtr, :rowVal),
+                                 (:CuSparseMatrixCSR, :GPUSparseMatrixCSR, :rowPtr, :colVal),
+                                 (:CuSparseMatrixCOO, :GPUSparseMatrixCOO, :rowInd, :colInd))
     @eval function sparsetodense(A::$fmt{Bool}, index::SparseChar, algo::cusparseSparseToDenseAlg_t=CUSPARSE_SPARSETODENSE_ALG_DEFAULT)
-        wide = $fmt(A.$ptr, A.$ind, Float32.(nonzeros(A)), size(A))
+        wide = $generic(A.$ptr, A.$ind, Float32.(nonzeros(A)), size(A))
         return sparsetodense(wide, index, algo) .!= 0
     end
 end
@@ -216,7 +216,7 @@ function gather!(X::CuSparseVector, Y::CuVector; index::SparseChar='O')
     version() < v"11" && throw(ErrorException("This operation is not supported by the current CUDA version."))
     descX = CuSparseVectorDescriptor(X, index)
     descY = CuDenseVectorDescriptor(Y)
-    cusparseGather(handle(), descY, descX)
+    GC.@preserve X Y cusparseGather(handle(), descY, descX)
     return X
 end
 
@@ -232,7 +232,7 @@ function scatter!(Y::CuVector, X::CuSparseVector; index::SparseChar='O')
     version() < v"11" && throw(ErrorException("This operation is not supported by the current CUDA version."))
     descX = CuSparseVectorDescriptor(X, index)
     descY = CuDenseVectorDescriptor(Y)
-    cusparseScatter(handle(), descX, descY)
+    GC.@preserve X Y cusparseScatter(handle(), descX, descY)
     return Y
 end
 
@@ -250,7 +250,7 @@ function axpby!(alpha::Number, X::CuSparseVector{T}, beta::Number, Y::CuVector{T
     version() < v"11" && throw(ErrorException("This operation is not supported by the current CUDA version."))
     descX = CuSparseVectorDescriptor(X, index)
     descY = CuDenseVectorDescriptor(Y)
-    cusparseAxpby(handle(), Ref{T}(alpha), descX, Ref{T}(beta), descY)
+    GC.@preserve X Y cusparseAxpby(handle(), Ref{T}(alpha), descX, Ref{T}(beta), descY)
     return Y
 end
 
@@ -267,7 +267,7 @@ function rot!(X::CuSparseVector{T}, Y::CuVector{T}, c::Number, s::Number; index:
     version() < v"11" && throw(ErrorException("This operation is not supported by the current CUDA version."))
     descX = CuSparseVectorDescriptor(X, index)
     descY = CuDenseVectorDescriptor(Y)
-    cusparseRot(handle(), Ref{T}(c), Ref{T}(s), descX, descY)
+    GC.@preserve X Y cusparseRot(handle(), Ref{T}(c), Ref{T}(s), descX, descY)
     return X, Y
 end
 
@@ -290,7 +290,7 @@ function vv!(transx::SparseChar, X::CuSparseVector{T}, Y::DenseCuVector{T}; inde
         cusparseSpVV_bufferSize(handle(), transx, descX, descY, result, T, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve X Y with_workspace(bufferSize) do buffer
         cusparseSpVV(handle(), transx, descX, descY, result, T, buffer)
     end
     return result[]
@@ -358,7 +358,7 @@ function mv!(transa::SparseChar, alpha::Number, A::CuSparseMatrix{TA}, X::DenseC
                                 descY, compute_type, algo, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve A X Y with_workspace(bufferSize) do buffer
         cusparseSpMV(handle(), transa, Ref{compute_type}(alpha), descA, descX, Ref{compute_type}(beta),
                      descY, compute_type, algo, buffer)
     end
@@ -444,7 +444,7 @@ function mm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparseM
             descC, compute_type, algo, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve A B C with_workspace(bufferSize) do buffer
         # `cusparseSpMM_preprocess` is skipped: we recreate descriptors and
         # buffers each call, so there is no buffer to reuse (see issue #1362).
         cusparseSpMM(
@@ -455,13 +455,13 @@ function mm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparseM
 end
 
 function mm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::DenseCuMatrix{T}, B::CuSparseMatrixCSC{T}, beta::Number, C::DenseCuMatrix{T}, algo::cusparseSpMMAlg_t=CUSPARSE_SPMM_ALG_DEFAULT; index::SparseChar='O') where T
-    _B = CuSparseMatrixCSR{T}(B.colPtr, B.rowVal, B.nzVal, reverse(B.dims))
+    _B = GPUSparseMatrixCSR(B.colPtr, B.rowVal, B.nzVal, reverse(B.dims))
     mm!(transb, transa, alpha, _B, transpose(A), beta, transpose(C), algo; index)
     return C
 end
 
 function mm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::DenseCuMatrix{T}, B::CuSparseMatrixCSR{T}, beta::Number, C::DenseCuMatrix{T}, algo::cusparseSpMMAlg_t=CUSPARSE_SPMM_ALG_DEFAULT; index::SparseChar='O') where T
-    _B = CuSparseMatrixCSC{T}(B.rowPtr, B.colVal, B.nzVal, reverse(B.dims))
+    _B = GPUSparseMatrixCSC(B.rowPtr, B.colVal, B.nzVal, reverse(B.dims))
     mm!(transb, transa, alpha, _B, transpose(A), beta, transpose(C), algo; index)
     return C
 end
@@ -470,7 +470,7 @@ function mm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::DenseCuMa
     if T <: Real || transb == 'N' || transb == 'T'
         mm!((transb == 'N') ? 'T' : 'N', transa, alpha, B, transpose(A), beta, transpose(C), algo; index)
     else # transb == 'C'
-        _B = CuSparseMatrixCOO{T}(B.rowInd, B.colInd, conj.(B.nzVal), B.dims)
+        _B = GPUSparseMatrixCOO(B.rowInd, B.colInd, conj.(B.nzVal), B.dims)
         mm!('N', transa, alpha, _B, transpose(A), beta, transpose(C), algo; index)
     end
     return C
@@ -565,7 +565,7 @@ function bmm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparse
             descC, compute_type, algo, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve A B C with_workspace(bufferSize) do buffer
         # `cusparseSpMM_preprocess` is skipped: we recreate descriptors and
         # buffers each call, so there is no buffer to reuse (see issue #1362).
         cusparseSpMM(
@@ -575,153 +575,30 @@ function bmm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparse
     return C
 end
 
-# AB and C must have the same sparsity pattern if β ≠ 0.
 """
     gemm!(transa, transb, alpha, A, B, beta, C, [algo]; index='O') -> C
 
 Compute `C = alpha * A * B + beta * C` for sparse matrices `A`, `B` and `C`, all in CSR or
 all in CSC format. Only `transa = transb = 'N'` is supported.
 
-With `beta ≠ 0`, `A * B` must have the same sparsity pattern as `C`; an error is thrown if
-it has a different number of nonzeros, but a different pattern with the same number of
-nonzeros is not detected. With `beta = 0`, the storage of `C` is replaced when the number
-of nonzeros differs. `algo` is a `cusparseSpGEMMAlg_t`, by default
-`CUSPARSE_SPGEMM_DEFAULT`.
+`C` may have a different sparsity pattern from `A * B`. Its buffers are resized as needed.
+`algo` is a `cusparseSpGEMMAlg_t`, by default `CUSPARSE_SPGEMM_DEFAULT`.
 
 Wraps `cusparseSpGEMM`. Requires cuSPARSE 11.
 """
-function gemm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparseMatrixCSR{T}, B::CuSparseMatrixCSR{T},
-               beta::Number, C::CuSparseMatrixCSR{T}, algo::cusparseSpGEMMAlg_t=CUSPARSE_SPGEMM_DEFAULT; index::SparseChar='O') where {T}
-    version() < v"11" && throw(ErrorException("This operation is not supported by the current CUDA version."))
+function gemm! end
 
-    m,k = size(A)
-    n = size(C)[2]
-
-    if transa == 'N' && transb == 'N'
-        chkmmdims(B,C,k,n,m,n)
-    else
-        throw(ArgumentError("Sparse matrix-matrix multiplication only supports transa ($transa) = 'N' and transb ($transb) = 'N'"))
+for SparseMatrixType in (:CuSparseMatrixCSC, :CuSparseMatrixCSR)
+    @eval function gemm!(transa::SparseChar, transb::SparseChar, alpha::Number,
+                         A::$SparseMatrixType{T}, B::$SparseMatrixType{T}, beta::Number,
+                         C::$SparseMatrixType{T}, algo::cusparseSpGEMMAlg_t=CUSPARSE_SPGEMM_DEFAULT;
+                         index::SparseChar='O') where {T}
+        P = gemm(transa, transb, alpha, A, B, algo; index)
+        size(P) == size(C) ||
+            throw(DimensionMismatch("C has dimensions $(size(C)), the product has $(size(P))"))
+        # (converting `beta` first, as `geam` does)
+        copyto!(C, iszero(convert(T, beta)) ? P : geam(one(T), P, beta, C; index))
     end
-
-    alpha_ref = Ref{T}(alpha)
-    beta_ref  = Ref{T}(beta)
-
-    descA = CuSparseMatrixDescriptor(A, index)
-    descB = CuSparseMatrixDescriptor(B, index)
-    descC = CuSparseMatrixDescriptor(C, index)
-
-    spgemm_desc = CuSpGEMMDescriptor()
-
-    buffer1 = CuVector{UInt8}(undef, 0)
-    buffer2 = CuVector{UInt8}(undef, 0)
-    GC.@preserve buffer1 buffer2 begin
-        # compute an upper bound of the memory required for the intermediate products
-        function buffer1Size()
-            out = Ref{Csize_t}(0)
-            cusparseSpGEMM_workEstimation(
-                handle(), transa, transb, alpha_ref, descA, descB, beta_ref,
-                descC, T, algo, spgemm_desc, out, CU_NULL)
-            return out[]
-        end
-        with_workspace(buffer1, buffer1Size) do buffer
-            out = Ref{Csize_t}(sizeof(buffer))
-            cusparseSpGEMM_workEstimation(
-                handle(), transa, transb, alpha_ref, descA, descB, beta_ref,
-                descC, T, algo, spgemm_desc, out, buffer)
-        end
-
-        # compute the structure of the output matrix and its values in a temporary buffer
-        if algo == CUSPARSE_SPGEMM_DEFAULT || algo == CUSPARSE_SPGEMM_ALG1
-            function buffer2Size()
-                out = Ref{Csize_t}(0)
-                cusparseSpGEMM_compute(
-                    handle(), transa, transb, alpha_ref, descA, descB, beta_ref,
-                    descC, T, algo, spgemm_desc, out, CU_NULL)
-                return out[]
-            end
-            with_workspace(buffer2, buffer2Size) do buffer
-                out = Ref{Csize_t}(sizeof(buffer))
-                cusparseSpGEMM_compute(
-                    handle(), transa, transb, alpha_ref, descA, descB, beta_ref,
-                    descC, T, algo, spgemm_desc, out, buffer)
-            end
-        elseif algo == CUSPARSE_SPGEMM_ALG2 || algo == CUSPARSE_SPGEMM_ALG3
-            chunk_fraction = Cfloat(0.2) # as per NVIDIA example (make it configurable?)
-            function buffer3Size()
-                out = Ref{Csize_t}(0)
-                cusparseSpGEMM_estimateMemory(
-                    handle(), transa, transb, alpha_ref, descA, descB, beta_ref,
-                    descC, T, algo, spgemm_desc, chunk_fraction, out, CU_NULL, 0)
-                return out[]
-            end
-            with_workspace(buffer3Size) do buffer3
-                function estimatedBuffer2Size()
-                    out = Ref{Csize_t}(0)
-                    cusparseSpGEMM_estimateMemory(
-                        handle(), transa, transb, alpha_ref, descA, descB, beta_ref,
-                        descC, T, algo, spgemm_desc, chunk_fraction, sizeof(buffer3),
-                        buffer3, out)
-                    return out[]
-                end
-                with_workspace(buffer2, estimatedBuffer2Size) do buffer
-                    unsafe_free!(buffer3)
-
-                    out = Ref{Csize_t}(sizeof(buffer))
-                    cusparseSpGEMM_compute(
-                        handle(), transa, transb, alpha_ref, descA, descB, beta_ref,
-                        descC, T, algo, spgemm_desc, out, buffer)
-                end
-            end
-        else
-            throw(ArgumentError("Unsupported SpGEMM algorithm: $algo"))
-        end
-        CUDACore.unsafe_free!(buffer1)
-
-        # retrieve the size of the output matrix and the number of non-zero elements
-        nnzC = Ref{Int64}()
-        cusparseSpMatGetSize(descC, Ref{Int64}(), Ref{Int64}(), nnzC)
-        # assume that AB and C have the same sparsity pattern if they have the same number
-        # of non-zero elements.
-        #
-        # XXX: even if AB and C have the same number of non-zero elements they could have
-        #      different sparsity patterns and the result will be wrong with β ≠ 0...
-        if nnz(C) ≠ nnzC[]
-            beta ≠ zero(T) && throw(ErrorException("AB and C must have the same sparsity pattern."))
-            # AB and C don't have the same sparsity pattern but we are still able to
-            # reallocate the memory to store the result of αAB in C because β = 0.
-            unsafe_free!(C.rowPtr)
-            unsafe_free!(C.colVal)
-            unsafe_free!(C.nzVal)
-            C.rowPtr = CuVector{Cint}(undef, m+1)
-            C.colVal = CuVector{Cint}(undef, nnzC[])
-            C.nzVal  = CuVector{T}(undef, nnzC[])
-            C.nnz    = nnzC[]
-            ## update the descriptor
-            cusparseCsrSetPointers(descC, C.rowPtr, C.colVal, C.nzVal)
-        end
-
-        # copy the offsets, column indices, and values to the output matrix
-        cusparseSpGEMM_copy(handle(), transa, transb, alpha_ref, descA, descB,
-                            beta_ref, descC, T, algo, spgemm_desc)
-        CUDACore.unsafe_free!(buffer2)
-    end
-
-    return C
-end
-
-function gemm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparseMatrixCSC{T}, B::CuSparseMatrixCSC{T},
-               beta::Number, C::CuSparseMatrixCSC{T}, algo::cusparseSpGEMMAlg_t=CUSPARSE_SPGEMM_DEFAULT; index::SparseChar='O') where {T}
-    # C = AB <---> Cᵀ = BᵀAᵀ
-    Aᵀ = CuSparseMatrixCSR(A.colPtr, A.rowVal, A.nzVal, reverse(size(A)))
-    Bᵀ = CuSparseMatrixCSR(B.colPtr, B.rowVal, B.nzVal, reverse(size(B)))
-    Cᵀ = CuSparseMatrixCSR(C.colPtr, C.rowVal, C.nzVal, reverse(size(C)))
-    gemm!(transb, transa, alpha, Bᵀ, Aᵀ, beta, Cᵀ, algo; index)
-    # if the number of non-zeros changed, Cᵀ's arrays were reallocated (freeing C's)
-    C.colPtr = Cᵀ.rowPtr
-    C.rowVal = Cᵀ.colVal
-    C.nzVal = Cᵀ.nzVal
-    C.nnz = Cᵀ.nnz
-    return C
 end
 
 """
@@ -732,10 +609,9 @@ Compute `alpha * A * B`, or `alpha * A * B + beta * C`, into a new sparse matrix
 matrices `A`, `B` and `C`, all in CSR or all in CSC format. Only `transa = transb = 'N'` is
 supported.
 
-With `same_pattern = true`, `A * B` must have the same sparsity pattern as `C`, and the
-result is computed in a copy of `C` with [`gemm!`](@ref). Otherwise `alpha * A * B` and
-`beta * C` are added with [`geam`](@ref). `algo` is a `cusparseSpGEMMAlg_t`, by default
-`CUSPARSE_SPGEMM_DEFAULT`.
+With `same_pattern = true`, the result is computed in a copy of `C` with [`gemm!`](@ref).
+Otherwise `alpha * A * B` and `beta * C` are added with [`geam`](@ref). `algo` is a
+`cusparseSpGEMMAlg_t`, by default `CUSPARSE_SPGEMM_DEFAULT`.
 
 Wraps `cusparseSpGEMM`. Requires cuSPARSE 11.
 """
@@ -748,6 +624,9 @@ function gemm(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparse
 
     (k != l) && throw(DimensionMismatch("A must have the same number of columns that B has as rows, but A has $k columns and B has $l rows."))
     !(transa == 'N' && transb == 'N') && throw(ArgumentError("Sparse matrix-matrix multiplication only supports transa ($transa) = 'N' and transb ($transb) = 'N'"))
+
+    # SpGEMM does not support 64-bit indices
+    A, B = cint_view(A), cint_view(B)
 
     alpha_ref = Ref{T}(convert(T, alpha))
     beta_ref  = Ref{T}(zero(T))
@@ -762,7 +641,7 @@ function gemm(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparse
 
     buffer1 = CuVector{UInt8}(undef, 0)
     buffer2 = CuVector{UInt8}(undef, 0)
-    GC.@preserve buffer1 buffer2 rowPtr begin
+    GC.@preserve A B buffer1 buffer2 rowPtr begin
         # compute an upper bound of the memory required for the intermediate products.
         function buffer1Size()
             out = Ref{Csize_t}(0)
@@ -841,16 +720,18 @@ function gemm(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparse
         CUDACore.unsafe_free!(buffer2)
     end
 
+    # Before cuSPARSE 12.6, SpGEMM did not guarantee sorted column indices.
+    version() < v"12.6" && (C = sort_csr(C; index))
     return C
 end
 
 function gemm(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparseMatrixCSC{T},
               B::CuSparseMatrixCSC{T}, algo::cusparseSpGEMMAlg_t=CUSPARSE_SPGEMM_DEFAULT; index::SparseChar='O') where {T}
     # C = AB <---> Cᵀ = BᵀAᵀ
-    Aᵀ = CuSparseMatrixCSR(A.colPtr, A.rowVal, A.nzVal, reverse(size(A)))
-    Bᵀ = CuSparseMatrixCSR(B.colPtr, B.rowVal, B.nzVal, reverse(size(B)))
+    Aᵀ = GPUSparseMatrixCSR(A.colPtr, A.rowVal, A.nzVal, reverse(size(A)))
+    Bᵀ = GPUSparseMatrixCSR(B.colPtr, B.rowVal, B.nzVal, reverse(size(B)))
     Cᵀ = gemm(transb, transa, alpha, Bᵀ, Aᵀ, algo; index)
-    C = CuSparseMatrixCSC(Cᵀ.rowPtr, Cᵀ.colVal, Cᵀ.nzVal, reverse(size(Cᵀ)))
+    C = GPUSparseMatrixCSC(Cᵀ.rowPtr, Cᵀ.colVal, Cᵀ.nzVal, reverse(size(Cᵀ)))
     return C
 end
 
@@ -875,7 +756,7 @@ function gemv(transa::SparseChar, alpha::Number, A::CuSparseMatrixCSC{T},
     p = length(x)
     p == n || throw(DimensionMismatch("dimensions must match: x has length $p, A has length $m × $n"))
     # we model x as a CuSparseMatrixCSC with one column.
-    B = CuSparseMatrixCSC(x)
+    B = CuSparseMatrixCSC{T,SparseArrays.indtype(A)}(x)
     C = gemm(transa, 'N', alpha, A, B, algo; index)
     y = CuSparseVector(C)
     return y
@@ -887,7 +768,7 @@ function gemv(transa::SparseChar, alpha::Number, A::CuSparseMatrixCSR{T},
     p = length(x)
     p == n || throw(DimensionMismatch("dimensions must match: x has length $p, A has length $m × $n"))
     # we model x as a CuSparseMatrixCSR with one column.
-    B = CuSparseMatrixCSR(x)
+    B = CuSparseMatrixCSR{T,SparseArrays.indtype(A)}(x)
     C = gemm(transa, 'N', alpha, A, B, algo; index)
     y = CuSparseVector(C)
     return y
@@ -964,7 +845,7 @@ function sv!(transa::SparseChar, uplo::SparseChar, diag::SparseChar,
         cusparseSpSV_bufferSize(handle(), transa, Ref{T}(alpha), descA, descX, descY, T, algo, spsv_desc, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve A X Y with_workspace(bufferSize) do buffer
         cusparseSpSV_analysis(handle(), transa, Ref{T}(alpha), descA, descX, descY, T, algo, spsv_desc, buffer)
         cusparseSpSV_solve(handle(), transa, Ref{T}(alpha), descA, descX, descY, T, algo, spsv_desc)
     end
@@ -1039,7 +920,7 @@ function sm!(transa::SparseChar, transb::SparseChar, uplo::SparseChar, diag::Spa
         cusparseSpSM_bufferSize(handle(), transa, transb, Ref{T}(alpha), descA, descB, descC, T, algo, spsm_desc, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve A B C with_workspace(bufferSize) do buffer
         # cuSPARSE 12.0 and 12.1 (CUDA 12.0-12.2) read the workspace uninitialized when B
         # is transposed, returning NaNs if it holds stale data from the memory pool
         if transb != 'N' && version() < v"12.2"
@@ -1095,7 +976,7 @@ function sddmm!(transa::SparseChar, transb::SparseChar, alpha::Number, A::DenseC
         cusparseSDDMM_bufferSize(handle(), transa, transb, Ref{T}(alpha), descA, descB, Ref{T}(beta), descC, T, algo, out)
         return out[]
     end
-    with_workspace(bufferSize) do buffer
+    GC.@preserve A B C with_workspace(bufferSize) do buffer
         # We should find a way to reuse the buffer (issue #1362)
         cusparseSDDMM_preprocess(handle(), transa, transb, Ref{T}(alpha), descA, descB, Ref{T}(beta), descC, T, algo, buffer)
         cusparseSDDMM(handle(), transa, transb, Ref{T}(alpha), descA, descB, Ref{T}(beta), descC, T, algo, buffer)

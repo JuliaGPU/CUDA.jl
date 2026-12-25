@@ -31,7 +31,7 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrsm2_bufferSize, :cusparseSbsrsm2_
                       uplo::SparseChar,
                       diag::SparseChar,
                       alpha::Number,
-                      A::CuSparseMatrixBSR{$elty},
+                      A::CuSparseMatrixBSR{$elty,Cint},
                       X::StridedCuMatrix{$elty};
                       index::SparseChar='O')
 
@@ -105,4 +105,8 @@ end
 function sm2(transa::SparseChar, transxy::SparseChar, uplo::SparseChar,
              A::CuSparseMatrixBSR{T}, X::StridedCuMatrix{T}; index::SparseChar='O') where T
     sm2!(transa,transxy,uplo,'N',one(T),A,copy(X); index)
+end
+
+function sm2!(transa::SparseChar, transxy::SparseChar, uplo::SparseChar, diag::SparseChar, alpha::Number, A::CuSparseMatrixBSR, X::StridedCuMatrix; index::SparseChar='O')
+    sm2!(transa, transxy, uplo, diag, alpha, forwarding_view(sm2!, A), X; index)
 end

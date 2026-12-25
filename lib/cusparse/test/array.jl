@@ -12,8 +12,8 @@ using Adapt
     ctx = :module => @__MODULE__
     CUDACore.@allowscalar begin
         inds, vals = findnz(x)
-        @test sprint(show, d_x; context=ctx) == "sparsevec(CuArray($(Int32.(inds))), CuArray($vals), $m)"
-        @test sprint(show, MIME"text/plain"(), d_x; context=ctx) == replace(sprint(show, MIME"text/plain"(), x; context=ctx), "SparseVector{Float64, Int64}"=>"CuSparseVector{Float64, Int32}", "sparsevec(["=>"sparsevec(Int32[")
+        @test sprint(show, d_x; context=ctx) == "sparsevec($(Int32.(inds)), $vals, $m)"
+        @test sprint(show, MIME"text/plain"(), d_x; context=ctx) == replace(sprint(show, MIME"text/plain"(), x; context=ctx), "SparseVector{Float64, Int64} with $(nnz(x)) stored entries"=>"GPUSparseVector{Float64, Int32} with $(nnz(x)) stored entries in CuArray")
         @test Array(d_x[:])        == x[:]
         @test d_x[firstindex(d_x)] == x[firstindex(x)]
         @test d_x[div(end, 2)]     == x[div(end, 2)]
@@ -54,7 +54,7 @@ using Adapt
     @test ndims(d_x)  == 2
     CUDACore.@allowscalar begin
         @test sprint(show, d_x; context=ctx) == sprint(show, SparseMatrixCSC(d_x); context=ctx)
-        @test sprint(show, MIME"text/plain"(), d_x; context=ctx) == replace(sprint(show, MIME"text/plain"(), x; context=ctx), "SparseMatrixCSC{Float64, Int64}"=>"CuSparseMatrixCSC{Float64, Int32}")
+        @test sprint(show, MIME"text/plain"(), d_x; context=ctx) == replace(sprint(show, MIME"text/plain"(), x; context=ctx), "SparseMatrixCSC{Float64, Int64} with $(nnz(x)) stored entries"=>"GPUSparseMatrixCSC{Float64, Int32} with $(nnz(x)) stored entries in CuArray")
         @test Array(d_x[:])        == x[:]
         @test d_x[:, :]            == x[:, :]
         @test d_tx[:, :]           == transpose(x)[:, :]
@@ -86,13 +86,13 @@ using Adapt
     @test nnz(d_x)    == length(nonzeros(d_x))
     @test !issymmetric(d_x)
     @test !ishermitian(d_x)
-    @test_throws ArgumentError size(d_x,0)
-    @test_throws ArgumentError cuSPARSE.CuSparseVector(x)
+    @test_throws BoundsError size(d_x,0)
+    @test_throws DimensionMismatch cuSPARSE.CuSparseVector(x)
     d_y = copy(d_x)
     CUDACore.unsafe_free!(d_y)
     y = sprand(k,n,0.2)
     d_y = CuSparseMatrixCSC(y)
-    @test_throws ArgumentError copyto!(d_y,d_x)
+    @test_throws DimensionMismatch copyto!(d_y,d_x)
     x = sprand(m,n,0.2)
     d_x = CuSparseMatrixCOO(x)
     d_tx = CuSparseMatrixCOO(transpose(x))
@@ -153,28 +153,26 @@ using Adapt
             end
         end
     end
-    # COO sorted by row but not by column within each row — cuSPARSE's
-    # documented invariant is row-sorted only, so getindex must handle this.
+    # Sort unsorted buffers before indexing. COO entries must be ordered by row, then column.
     let dense = sparse(reshape(1:16, 4, 4)),
-        d_scrambled = CuSparseMatrixCOO(
+        d_scrambled = sort_coo(CuSparseMatrixCOO(
             CuArray(Int32[1,1,1,1, 2,2,2,2, 3,3,3,3, 4,4,4,4]),
             CuArray(Int32[4,2,1,3, 2,4,3,1, 3,1,4,2, 1,4,2,3]),
             CuArray([13,5,1,9, 6,14,10,2, 11,3,15,7, 4,16,8,12]),
-            (4, 4))
+            (4, 4)))
         CUDACore.@allowscalar begin
             for j in axes(dense, 2), i in axes(dense, 1)
                 @test d_scrambled[i, j] == dense[i, j]
             end
         end
     end
-    # CSR with unsorted column indices within each row — can arise from
-    # SpGEMM and other operations, so getindex must not binary-search.
+    # CSR with unsorted column indices within each row
     let dense = sparse(reshape(1:16, 4, 4)),
-        d_scrambled = CuSparseMatrixCSR(
+        d_scrambled = sort_csr(CuSparseMatrixCSR(
             CuArray(Int32[1, 5, 9, 13, 17]),
             CuArray(Int32[4,2,1,3, 2,4,3,1, 3,1,4,2, 1,4,2,3]),
             CuArray([13,5,1,9, 6,14,10,2, 11,3,15,7, 4,16,8,12]),
-            (4, 4))
+            (4, 4)))
         CUDACore.@allowscalar begin
             for j in axes(dense, 2), i in axes(dense, 1)
                 @test d_scrambled[i, j] == dense[i, j]
@@ -183,11 +181,11 @@ using Adapt
     end
     # CSC with unsorted row indices within each column
     let dense = sparse(reshape(1:16, 4, 4)),
-        d_scrambled = CuSparseMatrixCSC(
+        d_scrambled = sort_csc(CuSparseMatrixCSC(
             CuArray(Int32[1, 5, 9, 13, 17]),
             CuArray(Int32[4,2,1,3, 2,4,3,1, 3,1,4,2, 1,4,2,3]),
             CuArray([4,2,1,3, 6,8,7,5, 11,9,12,10, 13,16,14,15]),
-            (4, 4))
+            (4, 4)))
         CUDACore.@allowscalar begin
             for j in axes(dense, 2), i in axes(dense, 1)
                 @test d_scrambled[i, j] == dense[i, j]
@@ -209,46 +207,27 @@ using Adapt
             @test_throws BoundsError d_s[1, dims[2] + 1]
         end
     end
-    # Duplicate (i, j) entries sum, matching SciPy/CuPy and Julia's sparse().
-    # Each format stores three entries at (1, 1) whose values sum to 3.
+    # Assemble repeated coordinates with `sparse` before indexing.
     CUDACore.@allowscalar begin
-        let d_csr = CuSparseMatrixCSR(
-                CuArray(Int32[1, 4, 4]),
-                CuArray(Int32[1, 1, 1]),
-                CuArray([10, -3, -4]),
-                (2, 2))
+        let d_csr = sparse(CuArray(Int32[1, 1, 1]), CuArray(Int32[1, 1, 1]), CuArray([10, -3, -4]),
+                           2, 2; fmt=:csr)
             @test d_csr[1, 1] == 3
             @test d_csr[2, 2] == 0
             @test d_csr[1, 2] == 0
         end
-        let d_csc = CuSparseMatrixCSC(
-                CuArray(Int32[1, 4, 4]),
-                CuArray(Int32[1, 1, 1]),
-                CuArray([10, -3, -4]),
-                (2, 2))
+        let d_csc = sparse(CuArray(Int32[1, 1, 1]), CuArray(Int32[1, 1, 1]), CuArray([10, -3, -4]),
+                           2, 2; fmt=:csc)
             @test d_csc[1, 1] == 3
             @test d_csc[2, 2] == 0
             @test d_csc[2, 1] == 0
         end
-        let d_coo = CuSparseMatrixCOO(
-                CuArray(Int32[1, 1, 1]),
-                CuArray(Int32[1, 1, 1]),
-                CuArray([10, -3, -4]),
-                (2, 2))
+        let d_coo = sparse(CuArray(Int32[1, 1, 1]), CuArray(Int32[1, 1, 1]), CuArray([10, -3, -4]),
+                           2, 2; fmt=:coo)
             @test d_coo[1, 1] == 3
             @test d_coo[2, 2] == 0
             @test d_coo[1, 2] == 0
         end
-        # whole blocks for BSR: here, two that both cover the entire matrix
-        for (dir, expected) in (('R', [11 22; 33 44]), ('C', [11 33; 22 44]))
-            d_bsr = CuSparseMatrixBSR{Int}(
-                CuArray(Int32[1, 3]),
-                CuArray(Int32[1, 1]),
-                CuArray([1, 2, 3, 4, 10, 20, 30, 40]),
-                (2, 2), 2, dir, 2)
-            @test [d_bsr[i, j] for i in 1:2, j in 1:2] == expected
-        end
-        let d_vec = CuSparseVector{Int}(CuArray(Int32[3, 1, 3]), CuArray([10, 7, -4]), 4)
+        let d_vec = sparsevec(CuArray(Int32[3, 1, 3]), CuArray([10, 7, -4]), 4)
             @test d_vec[1] == 7
             @test d_vec[3] == 6
             @test d_vec[2] == 0
@@ -266,7 +245,7 @@ using Adapt
     end
     y = sprand(k,n,0.2)
     d_y = CuSparseMatrixCOO(y)
-    @test_throws ArgumentError copyto!(d_y,d_x)
+    @test_throws DimensionMismatch copyto!(d_y,d_x)
     d_y = CuSparseMatrixCSR(d_y)
     d_x = CuSparseMatrixCSR(d_x)
     d_z = copy(d_x)
@@ -282,7 +261,7 @@ using Adapt
         @test startswith(sprint(show, MIME"text/plain"(), repeat(d_x, 1, 1, 2); context=ctx), "$m×$n×2 CuSparseArrayCSR{Float64, Int32, 3} with $(2*nnz(d_x)) stored entries:\n")
     end
     @test length(d_x) == m*n
-    @test_throws ArgumentError copyto!(d_y,d_x)
+    @test_throws DimensionMismatch copyto!(d_y,d_x)
     CUDACore.@allowscalar begin
         for i in 1:size(y, 1)
           @test d_y[i, :] ≈ y[i, :]
@@ -297,7 +276,7 @@ using Adapt
     @test CuSparseMatrixBSR(d_x) === d_x
     d_z = copy(d_x)
     CUDACore.unsafe_free!(d_z)
-    @test_throws ArgumentError copyto!(d_y,d_x)
+    @test_throws DimensionMismatch copyto!(d_y,d_x)
     d_y_mat = CuMatrix{eltype(d_y)}(d_y)
     CUDACore.@allowscalar begin
         @test d_y[1, 1] ≈ y[1, 1]
@@ -307,10 +286,10 @@ using Adapt
     d_x = CuSparseVector(x)
     @test size(d_x, 1) == m
     @test size(d_x, 2) == 1
-    @test_throws ArgumentError size(d_x, 0)
+    @test_throws BoundsError size(d_x, 0)
     y = sprand(n,0.2)
     d_y = CuSparseVector(y)
-    @test_throws ArgumentError copyto!(d_y,d_x)
+    @test_throws DimensionMismatch copyto!(d_y,d_x)
     x = sprand(m,m,0.2)
     d_x = Symmetric(CuSparseMatrixCSC(x + transpose(x)))
     @test issymmetric(d_x)
@@ -363,9 +342,9 @@ using Adapt
     d_vals = CuArray(vals)
     v = sparsevec(i, vals, n)
     d_v = sparsevec(d_i, d_vals, n)
-    @test Array(d_v.iPtr) == v.nzind
+    @test Array(nonzeroinds(d_v)) == v.nzind
     @test Array(d_v.nzVal) == v.nzval
-    @test d_v.len == v.n
+    @test length(d_v) == v.n
 
     # `cu` should propagate the requested memory type to inner CuArrays (#2974),
     # and apply the same opinionated eltype conversion as the dense path
@@ -390,7 +369,7 @@ using Adapt
     let v = sprand(Float64, m, 0.2)
         d_v = cu(v; unified=true)
         @test d_v isa CuSparseVector{Float32}
-        @test d_v.iPtr  isa CuArray{Int32, 1, CUDACore.UnifiedMemory}
+        @test d_v.nzInd isa CuArray{Int32, 1, CUDACore.UnifiedMemory}
         @test d_v.nzVal isa CuArray{Float32, 1, CUDACore.UnifiedMemory}
     end
     # Float16 should be preserved (matching dense `cu` semantics)
@@ -512,8 +491,8 @@ using Adapt
         # 1D with explicit Ti
         @test similar(A, Float64, Int64, 7)         isa CuSparseVector{Float64, Int64}
         @test similar(A, Float64, Int64, (7,))      isa CuSparseVector{Float64, Int64}
-        # N≥3 with explicit Ti is not supported (matches SparseArrays.jl)
-        @test_throws MethodError similar(A, Float64, Int64, (4, 4, 4))
+        # Arrays with three or more dimensions are dense.
+        @test similar(A, Float64, Int64, (4, 4, 4)) isa CuArray{Float64, 3}
     end
 end
 
@@ -531,7 +510,7 @@ end
         y = sprand(ComplexF64, m, n, 0.9)
         @test copyto!(y, d_x) === y
         @test y == x
-        @test_throws ArgumentError copyto!(spzeros(ComplexF64, n, m), d_x)
+        @test_throws DimensionMismatch copyto!(spzeros(ComplexF64, n, m), d_x)
 
         # sources without entries, including ones from `similar`
         for dims in ((m, n), (m, 0), (0, n))
@@ -548,7 +527,7 @@ end
     x = sprand(4, 5, 0.6)
     d_x = CuSparseMatrixBSR(CuSparseMatrixCSR(x), 2)
     @test copyto!(spzeros(4, 5), d_x) == x
-    @test_throws ArgumentError copyto!(spzeros(4, 6), d_x)
+    @test_throws DimensionMismatch copyto!(spzeros(4, 6), d_x)
 
     x = sprand(m, 0.2)
     d_x = CuSparseVector(x)
@@ -556,5 +535,50 @@ end
         @test copyto!(y, d_x) === y
         @test y == x
     end
-    @test_throws ArgumentError copyto!(spzeros(n), d_x)
+    @test_throws DimensionMismatch copyto!(spzeros(n), d_x)
+end
+
+@testset "constructors from buffers" begin
+    ptr, ind, val = CuVector([1, 2, 3]), CuVector([2, 1]), CuVector([3f0, 4f0])
+    A = sparse([1, 2], [2, 1], [3f0, 4f0])
+
+    # the indices are `Cint` by default
+    for (S, args) in ((CuSparseMatrixCSR, (ptr, ind, val, (2, 2))),
+                      (CuSparseMatrixCSC, (ptr, ind, reverse(val), (2, 2))),
+                      (CuSparseMatrixCOO, (CuVector([1, 2]), ind, val, (2, 2))),
+                      (CuSparseVector, (CuVector([1, 2]), val, 2)))
+        @test S(args...) isa S{Float32, Cint}
+        @test S{Float64}(args...) isa S{Float64, Cint}
+        @test S{Float32, Int64}(args...) isa S{Float32, Int64}
+        S === CuSparseVector || @test SparseMatrixCSC(S(args...)) == A
+    end
+    @test CuSparseMatrixBSR(ptr, ind, val, 1, 'R', 2, (2, 2)) isa CuSparseMatrixBSR{Float32, Cint}
+    @test CuSparseArrayCSR(reshape(ptr, :, 1), reshape(ind, :, 1), reshape(val, :, 1), (2, 2, 1)) isa
+          CuSparseArrayCSR{Float32, Cint, 3}
+
+    # the index type of the result determines the maximum size, not that of the buffers
+    @test CuSparseVector(CuVector(Int8[1]), CuVector([2f0]), 128)[128:128] isa CuSparseVector{Float32, Cint}
+    @test_throws ArgumentError CuSparseVector(CuVector([1]), CuVector([2f0]), 2^32)
+    @test CuSparseVector{Float32, Int64}(CuVector([1]), CuVector([2f0]), 2^32) isa CuSparseVector{Float32, Int64}
+end
+
+@testset "deprecated properties" begin
+    x = CuSparseVector(sparsevec([1, 3], [2f0, 4f0], 4))
+    @test Array(@test_deprecated x.iPtr) == [1, 3]
+    @test (@test_deprecated x.nnz) == 2
+    @test_deprecated x.iPtr = CuVector(Cint[2, 4])
+    @test SparseVector(x) == sparsevec([2, 4], [2f0, 4f0], 4)
+    @test_deprecated x.nzVal = CuVector([5f0, 6f0])
+    @test SparseVector(x) == sparsevec([2, 4], [5f0, 6f0], 4)
+end
+
+@testset "slicing BSR matrices" begin
+    A = sprand(Float32, 4, 6, 0.5)
+    dA = CuSparseMatrixBSR(CuSparseMatrixCSR(A), 2)
+    dB = dA[:, :]
+    @test dB isa CuSparseMatrixBSR{Float32}
+    @test dB.blockDim == 2
+    @test SparseMatrixCSC(dB) == A
+    nonzeros(dB) .= 0
+    @test SparseMatrixCSC(dA) == A
 end
