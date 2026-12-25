@@ -14,8 +14,7 @@ struct HandleOwner
     task::WeakRef
     wrapper::WeakRef    # weak, so that the wrapper can still be collected
     claim::HandleClaim
-    release::Any
-    ctx::Any            # a `CuContext` or `nothing`, see `ReleaseAction`
+    release::Any        # a `ReleaseAction`, whose `obj` is set to the wrapper when releasing
 end
 
 struct HandleCache{K,V} <: Reclaimable
@@ -124,9 +123,11 @@ function handle_finalizer(release, wrapper, cache::HandleCache{K,V}, key::K, han
     resource_finalizer(wrapper; blocking=false, ctx) do wrapper
         claim!(claim) && release(wrapper)
     end
+    # (compiled here, where the types are known; without the wrapper, which this keeps weakly)
+    action = ReleaseAction(release, nothing, ctx, false, release_call(release, wrapper))
     @lock cache.lock begin
         cache.owners[key=>handle] =
-            HandleOwner(WeakRef(current_task()), WeakRef(wrapper), claim, release, ctx)
+            HandleOwner(WeakRef(current_task()), WeakRef(wrapper), claim, action)
     end
     return wrapper
 end
@@ -159,7 +160,9 @@ function reclaim_finished!(cache::HandleCache{K,V}, key::K) where {K,V}
     owner === nothing && return false
     # (unless the garbage collector claimed it first)
     if claim!(owner.claim)
-        discard(ReleaseAction(owner.release, wrapper, owner.ctx, false))
+        action = owner.release::ReleaseAction
+        action.obj = wrapper
+        discard(action)
     end
     return true
 end
