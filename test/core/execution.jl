@@ -703,6 +703,11 @@ end
 
 ############################################################################################
 
+struct FixedArrayArg
+    value::CuVector{Float32}
+end
+Adapt.@adapt_structure FixedArrayArg
+
 @testset "argument passing" begin
 
 dims = (16, 16)
@@ -717,6 +722,17 @@ len = prod(dims)
         @test err isa ArgumentError
         @test occursin("CuArray", sprint(showerror, err))
     end
+end
+
+@testset "non-parametric array fields" begin
+    input = CuArray([42f0])
+    output = CuArray([0f0])
+
+    # adapting the struct converts the device array back to the type of the field
+    @test_throws "make the type of that field a parameter" begin
+        @cuda copy_counted(FixedArrayArg(input), output)
+    end
+    @test_throws ArgumentError CuArray(cudaconvert(input))
 end
 
 @testset "manually allocated" begin
