@@ -422,6 +422,8 @@ let
     @test CUDA.CuDim3(2)       == CUDA.CuDim3(Cuint(2),Cuint(1),Cuint(1))
     @test_throws InexactError CUDA.CuDim3(typemax(Int64))
 
+    @test string(CUDA.CuDim3((4, 3))) == "CuDim3(4, 3, 1)"
+
     # CuDim type alias should accept conveniently-typed dimensions
     @test isa(2,        CUDA.CuDim)
     @test isa((2,),     CUDA.CuDim)
