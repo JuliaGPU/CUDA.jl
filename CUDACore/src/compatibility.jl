@@ -340,14 +340,18 @@ end
 
 ## high-level functions that return target and isa support
 
-# the LLVM version of the external NVPTX back-end used for machine-code generation,
-# as opposed to `LLVM.version()`, which identifies the in-process LLVM that only
-# handles the middle end (the JLL is versioned after the LLVM release it provides).
-const nvptx_llvm_version = pkgversion(NVPTX_LLVM_Backend_jll)
+# the LLVM toolchain that GPUCompiler optimizes and generates code with, unless the user
+# selects another one with GPUCompiler's `toolchain` preference.
+const llvm_toolchain = :llvmgpu
 
-# by default, return the capabilities of the external back-end, which is typically much
-# newer than the in-process LLVM (which only drives the middle end, and is not
-# configured for any particular device).
+# the version of the LLVM that generates PTX, as opposed to `LLVM.version()`, which identifies
+# Julia's LLVM. determined during precompilation, as launching a cached kernel needs it, which
+# shouldn't load that LLVM.
+const nvptx_llvm_version =
+    GPUCompiler.backend_llvm_version(PTXCompilerTarget(; cap=v"7.0", toolchain=llvm_toolchain))
+
+# by default, return the capabilities of the LLVM that generates PTX, which is typically much
+# newer than Julia's.
 function llvm_compat(version=nvptx_llvm_version)
     # `.sm` is `Set{SMVersion}` (with variants); `.ptx` is `Set{VersionNumber}`.
     # `ptxas_compat()` returns `.cap` as `Set{VersionNumber}` because ptxas-level

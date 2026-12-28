@@ -24,7 +24,8 @@ if :NVPTX in LLVM.backends() && CUDA_Compiler.is_available()
                                     llvm_support.sm))
             llvm_ptx, ptxas_ptx = default_ptx_versions(llvm_support, ptxas_support)
 
-            target = PTXCompilerTarget(; cap=base_version(llvm_sm), ptx=llvm_ptx, debuginfo=true)
+            target = PTXCompilerTarget(; cap=base_version(llvm_sm), ptx=llvm_ptx, debuginfo=true,
+                                         toolchain=llvm_toolchain)
             # (without the `ptxas_flags` preference, which shouldn't break precompilation)
             params = CUDACompilerParams(; sm=llvm_sm, ptx=ptxas_ptx, ptxas_flags=())
             config = CompilerConfig(target, params; kernel=true, name=nothing, always_inline=false)

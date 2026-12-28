@@ -15,7 +15,7 @@ are listed as subsections of the minor release they belong to.
 
 ## v6.7 (unreleased)
 
-Requires GPUArrays 12.5, GPUCompiler 2.31 and GPUToolbox 3.10.
+Requires GPUArrays 12.5, GPUCompiler 2.34 and GPUToolbox 3.10.
 
 Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
 returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
@@ -130,6 +130,11 @@ when kernels print a lot
 
 *Minor changes*:
 
+- LLVM 23 optimizes kernels on every version of Julia, instead of the LLVM that Julia ships
+  with (LLVM 15 on Julia 1.10), except on AArch64 Linux with Julia 1.12 up to 1.13.4. To go
+  back, set GPUCompiler's `toolchain` preference to `"julia"`. A kernel that calls an LLVM
+  intrinsic its target doesn't support can now end the process, where it used to throw an
+  error.
 - NVML.jl can now be used independently of CUDACore. Both packages share the
   `name` and `uuid` functions, so existing calls work with either kind of device.
 - `synchronize()` of an idle stream takes about half the time, as it only flushes the output
