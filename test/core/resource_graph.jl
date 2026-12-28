@@ -44,3 +44,46 @@
     CUDA.reclaim()
     CUDA.unsafe_free!(output)
 end
+
+# (in a subprocess, as this needs multiple threads)
+@testset "leases that end while memory is freed" begin
+    # one thread destroys a graph, while another one captures a graph that uses the same
+    # memory and frees it. the memory may only be released when that second graph is gone.
+    script = """
+        using CUDA
+        using CUDACore: Managed, lease!, unlease!, release
+
+        function check(mem, stream)
+            managed = Managed(mem; stream)
+            released = Threads.Atomic{Int}(0)
+            ready = Threads.Atomic{Int}(0)
+            function rendezvous()
+                Threads.atomic_add!(ready, 1)
+                while ready[] < 2
+                    GC.safepoint()
+                end
+                for _ in 1:rand(0:20)
+                    ccall(:jl_cpu_pause, Cvoid, ())
+                end
+            end
+
+            lease!(managed)
+            other = Threads.@spawn (rendezvous(); unlease!(managed))
+            rendezvous()
+            lease!(managed)
+            release(_ -> Threads.atomic_add!(released, 1), managed)
+            wait(other)
+            early = released[]
+            unlease!(managed)
+            return early == 0 && released[] == 1
+        end
+
+        a = CuArray{Int}(undef, 1)
+        failures = count(_ -> !check(a.data[].mem, stream()), 1:200_000)
+        println("failures: ", failures)
+    """
+    proc, out, err = julia_exec(`-t 2 -e $script`)
+    success(proc) || println(err)
+    @test success(proc)
+    @test out == "failures: 0\n"
+end

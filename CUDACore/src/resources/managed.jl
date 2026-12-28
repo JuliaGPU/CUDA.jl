@@ -65,9 +65,11 @@ mutable struct Managed{M}
   # how the visibility of unified memory is managed (see `Attachment`)
   attachment::Attachment
 
-  # Graphs keep a lease beyond the lifetime of the array that owns this memory.
+  # how many leases keep this memory from being released: one of the owner (e.g. an array),
+  # and those of graphs, which can outlive the owner. `pending` is what the owner wants to be
+  # called when the last lease ends, and is set before the owner ends its lease.
   Base.@atomic leases::Int
-  Base.@atomic pending::Union{Nothing,Callback}
+  pending::Union{Nothing,Callback}
 
   function Managed(mem::AbstractMemory; stream = CUDACore.stream(), owned_allocation = false)
     # our unified allocations start out attached to the host (see `alloc_unified`)
@@ -77,7 +79,7 @@ mutable struct Managed{M}
     #       guaranteed to be physically allocated at a synchronization event.
     new{typeof(mem)}(mem, ReentrantLock(), stream, mem.ctx, generation(stream),
                      stream_epoch(stream), true, true, false, false, false,
-                     owned_allocation, attachment, 0, nothing)
+                     owned_allocation, attachment, 1, nothing)
   end
 end
 
@@ -451,7 +453,8 @@ end
 """
     lease!(managed::Managed)
 
-Prevent memory from being released until a matching call to [`unlease!`](@ref).
+Prevent memory from being released until a matching call to [`unlease!`](@ref). This is only
+allowed while the memory's owner has not released it, or while another lease is held.
 """
 function lease!(managed::Managed)
   Base.@atomic managed.leases += 1
@@ -464,25 +467,22 @@ end
 End a lease on memory, releasing it if it was released while leased.
 """
 function unlease!(managed::Managed)
+  # this happens only once, as new leases can't be taken anymore by then
   if (Base.@atomic managed.leases -= 1) == 0
-    release = Base.@atomicswap managed.pending = nothing
-    release === nothing || release()
+    release = managed.pending::Callback
+    managed.pending = nothing
+    release()
   end
   return
 end
 
-# release memory by calling `f(managed)`, now, or when the last lease ends. this can be
-# called from a finalizer, as long as `f` can be.
+# end the lease of the memory's owner, and release the memory by calling `f(managed)`, now, or
+# when the last lease ends. this can be called from a finalizer, as long as `f` can be.
 function release(f, managed::Managed)
-  if (Base.@atomic managed.leases) > 0
-    Base.@atomic managed.pending = Callback(() -> f(managed))
-    # the last lease may have ended in the meantime, in which case `unlease!` might not have
-    # seen the callback. whoever takes it from `pending` first calls it.
-    (Base.@atomic managed.leases) > 0 && return
-    pending = Base.@atomicswap managed.pending = nothing
-    pending === nothing || pending()
-    return
-  end
-  f(managed)
+  # if the owner has the only lease, nobody else can take one anymore, so there's no need to
+  # end it first
+  (Base.@atomic managed.leases) == 1 && return (f(managed); nothing)
+  managed.pending = Callback(() -> f(managed))
+  unlease!(managed)
   return
 end
