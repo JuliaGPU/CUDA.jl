@@ -85,6 +85,8 @@ function prebuild_variant(ft::Type, tt::Type, target::NamedTuple, ptx::Dict; kwa
         throw(ArgumentError("trimmed programs don't support the CUDA device runtime"))
     res.hostcall_targets === nothing ||
         throw(ArgumentError("trimmed programs don't support kernels that call host functions"))
+    isempty(res.libraries) ||
+        throw(ArgumentError("trimmed programs don't support `@devicecall` yet: the library's code would have to be linked while building the program"))
 
     header = findfirst(".entry $(res.entry)(", res.asm)
     header === nothing && error("could not find kernel $(res.entry) in its PTX code")

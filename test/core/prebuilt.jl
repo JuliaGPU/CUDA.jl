@@ -115,8 +115,16 @@ if !sanitize
 end
 end
 
+# (prebuilding refuses the kernel before it would need the library's code)
+struct PrebuiltLibrary <: CUDA.DeviceLibrary end
+
 @testset "unsupported kernels" begin
     @test_throws "host functions" prebuilt_kernel(() -> (@hostcall println()::Nothing; nothing))
+    a = CUDA.zeros(Float32, 1)
+    @test_throws "`@devicecall`" prebuilt_kernel(a) do a
+        @inbounds a[1] = CUDA.@devicecall PrebuiltLibrary().square(a[1]::Float32)::Float32
+        return
+    end
 end
 
 @testset "target and preferences" begin
