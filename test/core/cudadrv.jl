@@ -919,6 +919,12 @@ let
     # (also if the size of the buffer for that log is passed)
     options[CUDACore.JIT_ERROR_LOG_BUFFER_SIZE_BYTES] = Ptr{Cvoid}(1)
     @test_throws "instruction: 'foo'" CuModule(replace(ptx, "ret;" => "foo;"), options)
+
+    # PTX is inspected for printing functions, while FATBINs are conservatively assumed to print
+    @test !CUDACore.can_print(ptx)
+    @test CUDACore.can_print(ptx * "\n// vprintf")
+    @test CUDACore.can_print(ptx * "\n// __assertfail")
+    @test CUDACore.can_print(UInt8[0x50, 0xed, 0x55, 0xba, codeunits(ptx)...])
 end
 
 @test_throws Exception CuModule("foobar")

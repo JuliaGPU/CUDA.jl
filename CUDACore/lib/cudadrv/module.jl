@@ -47,11 +47,14 @@ end
 const printf_loaded = Threads.Atomic{Bool}(false)
 
 # the symbol table of a CUBIN, which is what kernels are compiled to, names the functions that
-# print. other images aren't inspected (FATBINs can be compressed), but assumed to print.
+# print. PTX names them in its text as well. other images aren't inspected (FATBINs can be
+# compressed), but assumed to print.
 function can_print(image::AbstractVector{UInt8})
     contains(needle) = findfirst(codeunits(needle), image) !== nothing
     is_cubin = length(image) >= 4 && view(image, 1:4) == codeunits("\x7fELF")
-    return !is_cubin || contains("vprintf") || contains("__assertfail")
+    is_fatbin = length(image) >= 4 && view(image, 1:4) == b"\x50\xed\x55\xba"
+    is_ptx = !is_cubin && !is_fatbin && contains(".version ") && contains(".target ")
+    return (!is_cubin && !is_ptx) || contains("vprintf") || contains("__assertfail")
 end
 can_print(image::AbstractString) = can_print(codeunits(image))
 can_print(@nospecialize(image)) = true
