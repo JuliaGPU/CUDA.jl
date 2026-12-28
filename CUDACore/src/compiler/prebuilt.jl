@@ -55,6 +55,8 @@ struct PrebuiltKernel
     kernels::Vector{Tuple{CuContext,String,LinkedKernel}}
 end
 
+GPUCompiler.prebuilt_type(::Type{<:KernelLinker}) = Vector{PrebuiltKernel}
+
 function GPUCompiler.prebuild(::Type{<:KernelLinker}, ft::Type, tt::Type,
                               ::Type{Tuple{CuContext,NamedTuple{names,types}}}) where {names,types}
     check_prebuilt_preferences()

@@ -33,6 +33,7 @@ else
 @testset "launch" begin
     a = CUDA.zeros(Float32, 16)
     variants, load = prebuilt_kernel(increment, a)
+    @test GPUCompiler.prebuilt_type(CUDACore.KernelLinker{typeof((;))}) == Vector{CUDACore.PrebuiltKernel}
     @test length(variants) == 1
     load()(a; threads=16)
     @test Array(a) == ones(Float32, 16)
