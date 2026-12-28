@@ -17,10 +17,12 @@ end
 """
     driver_version()
 
-Returns the latest version of CUDA supported by the loaded driver.
+Returns the latest version of CUDA supported by the loaded driver. Throws an error if no
+driver was loaded.
 """
 function driver_version()
-    assume(isassigned(_driver_version))
+    # without a version, initialization has failed, so this reports why
+    isassigned(_driver_version) || functional(true)
     _driver_version[]
 end
 

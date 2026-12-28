@@ -18,7 +18,7 @@ in the case the package failed to initialize. For example, on a system without C
 ```julia
 julia> using CUDA
 julia> CUDA.driver_version()
-ERROR: UndefVarError: libcuda not defined
+ERROR: CUDA driver not found
 ```
 
 To avoid this, you should call `CUDA.functional()` to inspect whether the package is
