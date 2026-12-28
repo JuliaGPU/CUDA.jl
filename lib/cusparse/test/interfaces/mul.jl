@@ -334,3 +334,19 @@ using LinearAlgebra, SparseArrays
         end
     end
 end
+
+# These accumulate in single precision with every version of cuSPARSE. The sums of integers are
+# exact in single precision, but not in half precision, so the order of the terms doesn't matter.
+@testset "$T matrix-vector products" for (T, W) in (Float16 => Float32, ComplexF16 => ComplexF32)
+    values(n) = T <: Complex ? T.(rand(1:40, n), rand(1:40, n)) : T.(rand(1:63, n))
+    A = sprand(50, 200, 0.5, values)
+    x = T.(rand(1:3, 200))
+    y = T.(rand(1:3, 50))
+    for S in (CuSparseMatrixCSC, CuSparseMatrixCSR, CuSparseMatrixCOO)
+        dA = S(A)
+        @test Array(dA * CuVector(x)) == T.(W.(A) * W.(x))
+        for op in (transpose, adjoint)
+            @test Array(op(dA) * CuVector(y)) == T.(op(W.(A)) * W.(y))
+        end
+    end
+end

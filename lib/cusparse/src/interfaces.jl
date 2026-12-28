@@ -21,9 +21,9 @@ supported_op(tA, A) = tA in ('N', 'T', 'C') &&
 
 function GPUArrays.sparse_mv!(tA, α::Union{Bool,T}, A::CuVendorMatrix{T}, x::DenseCuVector{T},
                               β::Union{Bool,T}, y::DenseCuVector{T}) where {T<:SpMatMulFloat}
-    half_supported = T === Float16 ? version() >= v"11.4" :
-                     T === ComplexF16 ? version() >= v"11.7.2" : true
-    supported_op(tA, A) && half_supported ||
+    # before version 12.6, cuSPARSE rounds intermediate sums to half precision
+    accurate = !(T <: Union{Float16, ComplexF16}) || version() >= v"12.6"
+    supported_op(tA, A) && accurate ||
         return GPUArrays.generic_spmv!(y, tA, A, x, α, β)
     mv!(tA, α, A, x, β, y)
 end
