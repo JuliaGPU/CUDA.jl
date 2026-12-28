@@ -849,11 +849,9 @@ function nvjitlink(options::Vector{String}, inputs::Vector{Pair{DeviceCode,Strin
     end
 end
 
-# link a compiled image into a session-local `CuFunction` on the active context
-function link_kernel(image::Vector{UInt8}, entry::String,
-                     relocs::GPUCompiler.Relocations)
-    # load as an executable kernel object on the current context
-    mod = try
+# load a compiled image on the active context
+function load_image(image::Vector{UInt8})
+    try
         CuModule(image)
     catch err
         # loading synchronizes the device first, which reports exceptions of kernels that
@@ -877,6 +875,10 @@ function link_kernel(image::Vector{UInt8}, entry::String,
         end
         rethrow()
     end
+end
+
+# link a loaded image into a session-local `CuFunction`
+function link_kernel(mod::CuModule, entry::String, relocs::GPUCompiler.Relocations)
     # patch every relocation record with its session-resolved word. resolution permanently
     # roots the referenced Julia values, so no per-kernel root bookkeeping is needed.
     strings = Pair{UInt,String}[]
