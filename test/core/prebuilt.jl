@@ -19,6 +19,17 @@ function increment(a)
     return
 end
 
+if CUDACore.default_codegen !== :nvptx || !isempty(CUDACore.default_ptxas_flags)
+    # Non-default `codegen` (e.g. the NVVM CI job) and `ptxas_flags` preferences aren't
+    # supported when prebuilding trimmed kernels; verify the public `prebuild` rejects them.
+    @testset "unsupported preferences" begin
+        a = CUDA.zeros(Float32, 16)
+        expected = CUDACore.default_codegen !== :nvptx ? "`codegen` preference" :
+                                                         "`ptxas_flags` preference"
+        @test_throws expected prebuilt_kernel(increment, a)
+    end
+else
+
 @testset "launch" begin
     a = CUDA.zeros(Float32, 16)
     variants, load = prebuilt_kernel(increment, a)
@@ -105,4 +116,39 @@ end
 
 @testset "unsupported kernels" begin
     @test_throws "host functions" prebuilt_kernel(() -> (@hostcall println()::Nothing; nothing))
+end
+
+@testset "target and preferences" begin
+    @test CUDACore.prebuilt_target() == (; arch=CUDACore.sm"75", ptx=v"8.0", codegen=:nvptx)
+    @test CUDACore.check_prebuilt_preferences(:nvptx, ()) === nothing
+    @test_throws "`codegen` preference" CUDACore.check_prebuilt_preferences(:nvvm, ())
+    @test_throws "`ptxas_flags` preference" CUDACore.check_prebuilt_preferences(:nvptx, ("--fmad=false",))
+
+    # real `LocalPreferences.toml` lookup through `GPUCompiler.prebuild`
+    a = CUDA.zeros(Float32, 1)
+    mktempdir() do dir
+        write(joinpath(dir, "Project.toml"),
+              "[deps]\nCUDACore = \"bd0ed864-bdfe-4181-a5ed-ce625a5fdea2\"\n")
+        pushfirst!(LOAD_PATH, dir)
+        try
+            write(joinpath(dir, "LocalPreferences.toml"),
+                  "[CUDACore]\nprebuilt_arch = \"sm_80\"\nprebuilt_ptx = \"8.1\"\n")
+            variants, _ = prebuilt_kernel(increment, a)
+            ptx = String(copy(only(variants).ptx))
+            @test contains(ptx, ".version 8.1")
+            @test contains(ptx, ".target sm_80")
+
+            write(joinpath(dir, "LocalPreferences.toml"),
+                  "[CUDACore]\nprebuilt_arch = 80\n")
+            @test_throws ArgumentError prebuilt_kernel(increment, a)
+
+            write(joinpath(dir, "LocalPreferences.toml"),
+                  "[CUDACore]\nprebuilt_ptx = 8.0\n")
+            @test_throws ArgumentError prebuilt_kernel(increment, a)
+        finally
+            popfirst!(LOAD_PATH)
+        end
+    end
+end
+
 end

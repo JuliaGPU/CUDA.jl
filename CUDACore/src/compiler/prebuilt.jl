@@ -2,11 +2,29 @@
 # GPUCompiler finds the launches, compiles their kernels with `prebuild` during the build,
 # and makes `cached_lookup` use `load_prebuilt` instead of `KernelLinker`.
 
-# there is no device to compile for during the build, so kernels target a fixed baseline: the
-# oldest architecture that CUDA 13 supports, with the PTX ISA of CUDA 12.0. that is a policy,
-# so that programs don't depend on the system they were built on. the driver compiles the PTX
-# for the actual device, but code that queries the target sees this one.
-const prebuilt_target = (; arch=sm"75", ptx=v"8.0", codegen=:nvptx)
+# there is no device to compile for during the build, so kernels target a fixed baseline:
+# sm_75 (the oldest architecture CUDA 13 supports) with PTX ISA 8.0 (valid from CUDA 12.0
+# on). that is a policy, so that programs don't depend on the system they were built on. the
+# driver compiles the PTX for the actual device, but code that queries the target sees this
+# one. projects can override it with the `prebuilt_arch` and `prebuilt_ptx` preferences.
+function prebuilt_target(;
+    arch = Preferences.load_preference(@__MODULE__, "prebuilt_arch", "sm_75"),
+    ptx = Preferences.load_preference(@__MODULE__, "prebuilt_ptx", "8.0"),
+)
+    arch isa String ||
+        throw(ArgumentError("invalid `prebuilt_arch` preference $(repr(arch)): expected a string such as \"sm_75\""))
+    ptx isa String ||
+        throw(ArgumentError("invalid `prebuilt_ptx` preference $(repr(ptx)): expected a string such as \"8.0\""))
+    return (; arch=SMVersion(arch), ptx=VersionNumber(ptx), codegen=:nvptx)
+end
+
+function check_prebuilt_preferences(codegen=default_codegen, ptxas_flags=default_ptxas_flags)
+    codegen === :nvptx ||
+        throw(ArgumentError("trimmed programs don't support the `codegen` preference $(repr(codegen)); clear it or set it to \"nvptx\""))
+    isempty(ptxas_flags) ||
+        throw(ArgumentError("trimmed programs don't support the `ptxas_flags` preference $(repr(ptxas_flags)); clear it"))
+    return nothing
+end
 
 # the build only knows the types of the compiler options, so each has to be handled for all
 # values of its type. other options, or other types, make the build fail.
@@ -39,6 +57,8 @@ end
 
 function GPUCompiler.prebuild(::Type{<:KernelLinker}, ft::Type, tt::Type,
                               ::Type{Tuple{CuContext,NamedTuple{names,types}}}) where {names,types}
+    check_prebuilt_preferences()
+    target = prebuilt_target()
     for (name, T) in zip(names, fieldtypes(types))
         T <: get(PREBUILT_OPTIONS, name, Union{}) ||
             throw(ArgumentError("trimmed programs don't support the compiler option `$name::$T`"))
@@ -53,11 +73,11 @@ function GPUCompiler.prebuild(::Type{<:KernelLinker}, ft::Type, tt::Type,
     end
     # most kernels don't depend on every option, and PTX is most of what a program stores
     ptx = Dict{Vector{UInt8},Vector{UInt8}}()
-    return PrebuiltKernel[prebuild_variant(ft, tt, ptx; kw...) for kw in variants]
+    return PrebuiltKernel[prebuild_variant(ft, tt, target, ptx; kw...) for kw in variants]
 end
 
-function prebuild_variant(ft::Type, tt::Type, ptx::Dict; kwargs...)
-    config = _compiler_config(nothing; prebuilt_target..., kwargs...)
+function prebuild_variant(ft::Type, tt::Type, target::NamedTuple, ptx::Dict; kwargs...)
+    config = _compiler_config(nothing; target..., kwargs...)
     res = emit_ptx(CompilerJob(methodinstance(ft, tt), config))
     res.needs_cudadevrt &&
         throw(ArgumentError("trimmed programs don't support the CUDA device runtime"))
