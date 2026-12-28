@@ -15,7 +15,7 @@ are listed as subsections of the minor release they belong to.
 
 ## v6.7 (unreleased)
 
-Requires GPUArrays 12.5, GPUCompiler 2.31 and GPUToolbox 3.10.
+Requires GPUArrays 12.5, GPUCompiler 2.33 and GPUToolbox 3.10.
 
 Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
 returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
@@ -106,6 +106,13 @@ when kernels print a lot
   for a 4096×4096 `Float32` matrix converted to `Float64` on an RTX 5080. A value that
   doesn't fit the new element type now raises a kernel exception, as broadcasting
   `T.(x)` does, instead of an `InexactError`.
+- Kernels can call functions from libraries of device code that aren't written in Julia,
+  e.g. LTO-IR, PTX or a fatbin, with `CUDA.@devicecall lib.name(args::T...)::R`. A
+  library is a `CUDA.DeviceLibrary` singleton that returns its code from
+  `CUDA.device_code`, possibly generating it then. Kernels compiled with `codegen=:nvvm`
+  are optimized together with LTO-IR from libraries, which can inline its functions.
+  Requires nvJitLink, so a CUDA toolkit from the JLLs
+  ([#3720](https://github.com/JuliaGPU/CUDA.jl/pull/3720)).
 
 *Bug fixes*:
 
