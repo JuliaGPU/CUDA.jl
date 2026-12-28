@@ -113,6 +113,10 @@ when kernels print a lot
   are optimized together with LTO-IR from libraries, which can inline its functions.
   Requires nvJitLink, so a CUDA toolkit from the JLLs
   ([#3720](https://github.com/JuliaGPU/CUDA.jl/pull/3720)).
+- cuDNN's `attention!`, `attention_backward!` and their support predicates accept strided
+  views for `q`, `k` and `v` in the padded layout, so the slices of a combined projection no
+  longer need to be copied. With the sizes of ViT-B/16 and batch size 32, the copies and
+  attention took 220 μs on an RTX 5080, and attention on the views takes 75 μs ([#3761](https://github.com/JuliaGPU/CUDA.jl/issues/3761)).
 
 *Bug fixes*:
 
@@ -122,6 +126,8 @@ when kernels print a lot
 - cuDNN handles created after `CUDA.reclaim()` reuse the execution plans of the handles it
   destroyed. Every operation used to rebuild its plan afterwards, and convolutions re-ran
   their autotuning ([#3573](https://github.com/JuliaGPU/CUDA.jl/issues/3573)).
+- cuDNN's attention functions no longer fault when `q`, `k` or `v` isn't aligned to 16
+  bytes, as with a reshaped range of a vector.
 - Tasks that start using CUDA at the same time no longer fail with
   `ERROR_INVALID_CONTEXT` ([#3691](https://github.com/JuliaGPU/CUDA.jl/issues/3691)).
 - `CuDeviceArray`, `CuStaticSharedArray` and `CuDynamicSharedArray` accept dimensions of
