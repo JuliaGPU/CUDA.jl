@@ -327,7 +327,8 @@ function pool_status(io::IO=stdout, info::MemoryInfo=(drain_retired(); MemoryInf
 
   active_handles = Ref(0)
   idle_handles = Ref(0)
-  foreach_reclaimable() do resource
+  foreach_reclaimable() do entry
+    resource = entry.resource
     if resource isa HandleCache
       counts = handle_cache_counts(resource)
       active_handles[] += counts.active
