@@ -426,7 +426,7 @@ PrecompileTools.@compile_workload try
     # `cufunction` calls this from a closure that inference does not follow.
     precompile(Tuple{typeof(Core.kwcall), @NamedTuple{name::Nothing, always_inline::Bool, fastmath::Bool, rdc::Bool},
                      typeof(CUDACore.cufunction_link), Core.MethodInstance})
-    K = KI.Kernel{CUDABackend, CUDACore.CUDAKernels.CompiledKernel{CUDACore.HostKernel{F, tt}, F}}
+    K = KI.Kernel{CUDABackend, CUDACore.CUDAKernels.CompiledKernel{CUDACore.HostKernel{F, tt, Nothing}, F}}
     precompile(Tuple{typeof(KI.launch), K, Dims{3}, Dims{3}, Tuple{typeof(ctx), Arr, KA.ConstArg{Arr}}})
 catch err
     # KernelAbstractions internals may change.

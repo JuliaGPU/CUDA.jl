@@ -164,6 +164,12 @@ end
     :(Tuple{$((:(Core.Typeof(args[$i])) for i in 1:fieldcount(args))...)})
 end
 
+# (the kernel also keeps the host function, to be called with other arguments later)
+@inline function kernel_compile(call::KernelCall{LLVMBackend}; kwargs...)
+    tt = argument_types(call.arguments)
+    with_source(kernel_compile(call.backend, call.f, tt; kwargs...), call.source.f)
+end
+
 """
     rebind(call::KernelCall, value, i)
 
@@ -730,6 +736,10 @@ end
 Launch a compiled kernel with converted arguments. The call retains the host roots for
 the duration of the backend launch. Converted values are coerced to the kernel's compiled
 signature at the calling boundary.
+
+A [`HostKernel`](@ref) can also be launched with another call than the one it was compiled
+for. The launch then uses the values that the function of `call` captures, which has to be
+of the same type.
 """
 @inline @generated function kernel_launch(kernel::AbstractKernel,
                                           call::KernelCall{B,F,A,S}; kwargs...) where {B,F,A,S}
@@ -738,8 +748,8 @@ signature at the calling boundary.
     append!(assignments,
             [:($(root_vars[i+1]) = @inbounds call.source.arguments[$i])
              for i in 1:fieldcount(A)])
-    launch = :(managed_kernel_launch(call.backend, kernel, call.arguments, call.managed;
-                                     kwargs...))
+    launch = :(managed_kernel_launch(call.backend, with_function(kernel, call.f),
+                                     call.arguments, call.managed; kwargs...))
     preserve = Expr(:gc_preserve, launch, root_vars...)
     Expr(:block, assignments..., preserve)
 end
@@ -885,19 +895,34 @@ end
 
 ## host-side kernels
 
-# XXX: storing the function instance, but not the arguments, is inconsistent.
-#      either store the instance and args, making this object directly callable,
-#      or store neither and cache it when getting it directly from GPUCompiler.
-
-struct HostKernel{F,TT} <: AbstractKernel{F,TT}
+struct HostKernel{F,TT,S} <: AbstractKernel{F,TT}
     f::F
+    # the function that `f` was converted from. launches convert it again, like their
+    # arguments, to acquire the memory of the arrays it captures. it also keeps them alive.
+    # `nothing` for a kernel that `cufunction` compiled from an already converted function.
+    source::S
     fun::CuFunction
     state::KernelState
     # the arguments the kernel takes as a pointer to a copy in device memory, if any
     param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan}
 end
-HostKernel{F,TT}(f, fun::CuFunction, state::KernelState) where {F,TT} =
-    HostKernel{F,TT}(f, fun, state, nothing)
+HostKernel{F,TT}(f, fun::CuFunction, state::KernelState, param_spill=nothing) where {F,TT} =
+    HostKernel{F,TT,Nothing}(f, nothing, fun, state, param_spill)
+
+@inline with_source(k::HostKernel{F,TT}, source::S) where {F,TT,S} =
+    HostKernel{F,TT,S}(k.f, source, k.fun, k.state, k.param_spill)
+
+# the kernel to launch for a call with the converted function `f`, which may capture other
+# values than the function the kernel was compiled for. kernels of other back-ends launch
+# the function they were compiled for, as does calling a kernel that has no `source`.
+@inline with_function(kernel::AbstractKernel, f) = kernel
+@inline function with_function(k::HostKernel{F,TT,S}, f) where {F,TT,S}
+    S === Nothing && f === nothing && return k
+    f isa F || throw_function_mismatch(F, typeof(f))
+    return HostKernel{F,TT,S}(f, k.source, k.fun, k.state, k.param_spill)
+end
+@noinline throw_function_mismatch(expected, got) =
+    throw(ArgumentError("cannot launch a kernel compiled for a $expected with a call to a $got"))
 
 @doc (@doc AbstractKernel) HostKernel
 
@@ -914,9 +939,9 @@ end
 
 # forwards the arguments as a tuple, see `launch_tuple(::CuFunction, ...)`
 @inline (kernel::HostKernel)(args::Vararg{Any,N}) where {N} =
-    convert_and_launch(kernel, kernel.f, args)
+    convert_and_launch(kernel, kernel.source, args)
 @inline Core.kwcall(kwargs::NamedTuple, kernel::HostKernel, args::Vararg{Any,N}) where {N} =
-    convert_and_launch(kernel, kernel.f, args; kwargs...)
+    convert_and_launch(kernel, kernel.source, args; kwargs...)
 
 @inline kernel_launch(::LLVMBackend, kernel::HostKernel, arguments::Tuple; kwargs...) =
     launch_converted(kernel, arguments; kwargs...)
