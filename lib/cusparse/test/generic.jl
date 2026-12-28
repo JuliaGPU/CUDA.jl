@@ -452,6 +452,20 @@ if cuSPARSE.version() >= v"11"
                         @test H ≈ SparseMatrixCSC(dG)
                     end
                 end
+                @testset "empty product" begin
+                    offsets(C) = Array(C isa CuSparseMatrixCSR ? C.rowPtr : C.colPtr)
+                    # with stored entries that don't meet, and without any
+                    for A in (sparse([1, 2], [3, 4], T[1, 2], 5, 5), spzeros(T, 5, 5))
+                        dA = SparseMatrixType(A)
+                        dC = gemm('N', 'N', one(T), dA, dA, algo)
+                        @test nnz(dC) == 0
+                        @test offsets(dC) == ones(6)
+                    end
+                    dA = SparseMatrixType(CuVector(zeros(Cint, 6)), CuVector{Cint}(undef, 0),
+                                          CuVector{T}(undef, 0), (5, 5))
+                    dC = gemm('N', 'N', one(T), dA, dA, algo; index='Z')
+                    @test offsets(dC) == zeros(6)
+                end
                 if SparseMatrixType == CuSparseMatrixCSR
                     A = sprand(T,25,10,0.2)
                     B = sprand(T,10,35,0.3)

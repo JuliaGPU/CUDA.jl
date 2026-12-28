@@ -841,6 +841,9 @@ function gemm(transa::SparseChar, transb::SparseChar, alpha::Number, A::CuSparse
         CUDACore.unsafe_free!(buffer2)
     end
 
+    # older versions (e.g., 12.0 and 12.5.1) return zero-based offsets if the product is empty
+    iszero(nnzC[]) && fill!(rowPtr, index == 'Z' ? 0 : 1)
+
     return C
 end
 
