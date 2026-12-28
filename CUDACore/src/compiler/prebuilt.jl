@@ -10,13 +10,12 @@ const prebuilt_target = (; arch=sm"75", ptx=v"8.0", codegen=:nvptx)
 
 # the build only knows the types of the compiler options, so each has to be handled for all
 # values of its type. other options, or other types, make the build fail.
-const ThreadCount = Union{Nothing,Integer,Tuple{Vararg{Integer}}}
 const PREBUILT_OPTIONS = (;
     # these change the generated code, so there is a variant of the kernel for every value
     always_inline=Bool, fastmath=Bool,
     # these are directives of the kernel, inserted in its PTX when loading it. LLVM doesn't
     # see them, so it can't optimize for them, e.g., using the maximum value of `threadIdx`.
-    minthreads=ThreadCount, maxthreads=ThreadCount,
+    minthreads=Union{Nothing,CuDim}, maxthreads=Union{Nothing,CuDim},
     blocks_per_sm=Union{Nothing,Integer}, maxregs=Union{Nothing,Integer},
     # these only support their default. KernelAbstractions always passes `name` and `rdc`; the
     # value of the latter is checked when loading.
@@ -80,8 +79,8 @@ function GPUCompiler.load_prebuilt(variants::Vector{PrebuiltKernel},
                                    (ctx, kw)::Tuple{CuContext,NamedTuple})
     get(kw, :rdc, false) &&
         throw(ArgumentError("trimmed programs don't support relocatable device code"))
-    directives = directive(".reqntid", thread_count(get(kw, :minthreads, nothing))) *
-                 directive(".maxntid", thread_count(get(kw, :maxthreads, nothing))) *
+    directives = directive(".reqntid", thread_dims(get(kw, :minthreads, nothing))) *
+                 directive(".maxntid", thread_dims(get(kw, :maxthreads, nothing))) *
                  directive(".minnctapersm", get(kw, :blocks_per_sm, nothing)) *
                  directive(".maxnreg", get(kw, :maxregs, nothing))
     for kernel in variants
@@ -95,13 +94,13 @@ end
 
 directive(name::String, ::Nothing) = ""
 directive(name::String, value::Integer) = string("\n", name, " ", Int(value))
-directive(name::String, (x, y, z)::Dims{3}) = string("\n", name, " ", x, ", ", y, ", ", z)
+directive(name::String, dims::CuDim3) =
+    string("\n", name, " ", dims.x, ", ", dims.y, ", ", dims.z)
 
 # missing dimensions are 1, like when GPUCompiler emits these directives
-thread_count(::Nothing) = nothing
-thread_count(value::Integer) = thread_count((value,))
-thread_count(value::Tuple{Vararg{Integer,N}}) where {N} =
-    ntuple(i -> i <= N ? Int(value[i]) : 1, Val(3))
+thread_dims(::Nothing) = nothing
+thread_dims(value::Integer) = CuDim3(value)
+thread_dims(value::Tuple) = CuDim3(map(Int, value))     # (which can have different types)
 
 # (not specialized on the options, so only compiled once)
 function load_variant(kernel::PrebuiltKernel, ctx::CuContext, directives::String)

@@ -72,15 +72,20 @@ mutable struct CuModule
     # whether CUDA.jl unloads the module (see `unsafe_wrap`)
     const owned::Bool
 
-    CuModule(data) = CuModule(data, CUjit_option[], Ptr{Cvoid}[])
+    CuModule(data) = CuModule(data, CUjit_option[], Ptr{Cvoid}[], isdebug())
     function CuModule(data, options::Dict{CUjit_option,Any})
-        # (the error log is captured below)
-        options = filter(((opt, _),) -> opt != JIT_ERROR_LOG_BUFFER, options)
-        GC.@preserve options CuModule(data, encode(options)...)
+        # leave out the options that are set below
+        debug = isdebug()
+        internal = [JIT_ERROR_LOG_BUFFER, JIT_ERROR_LOG_BUFFER_SIZE_BYTES]
+        debug && push!(internal, JIT_INFO_LOG_BUFFER, JIT_INFO_LOG_BUFFER_SIZE_BYTES,
+                                 JIT_LOG_VERBOSE)
+        options = filter(((opt, _),) -> !(opt in internal), options)
+        GC.@preserve options CuModule(data, encode(options)..., debug)
     end
 
     # (separate from encoding the options, which takes dynamic calls that can't be trimmed)
-    function CuModule(data, optionKeys::Vector{CUjit_option}, optionVals::Vector{Ptr{Cvoid}})
+    function CuModule(data, optionKeys::Vector{CUjit_option}, optionVals::Vector{Ptr{Cvoid}},
+                      debug::Bool)
         handle_ref = Ref{CUmodule}()
 
         printf_loaded[] || !can_print(data) || (printf_loaded[] = true)
@@ -90,7 +95,7 @@ mutable struct CuModule
         push!(optionKeys, JIT_ERROR_LOG_BUFFER, JIT_ERROR_LOG_BUFFER_SIZE_BYTES)
         push!(optionVals, pointer(error_log), Ptr{Cvoid}(sizeof(error_log)))
         info_log = UInt8[0]
-        if isdebug() && !(JIT_INFO_LOG_BUFFER in optionKeys)
+        if debug
             resize!(info_log, 1024*1024)
             push!(optionKeys, JIT_INFO_LOG_BUFFER, JIT_INFO_LOG_BUFFER_SIZE_BYTES,
                               JIT_LOG_VERBOSE)

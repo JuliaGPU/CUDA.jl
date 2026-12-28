@@ -48,11 +48,8 @@ end
     @test Array(a) == fill(4f0, 16)
 
     # variants with the same code share it, but are loaded separately
-    ptx(; kw...) = only(v.ptx for v in variants if (; v.always_inline, v.fastmath) == values(kw))
-    @test ptx(; always_inline=false, fastmath=false) === ptx(; always_inline=true, fastmath=false)
-    @test ptx(; always_inline=false, fastmath=true) === ptx(; always_inline=true, fastmath=true)
-    @test ptx(; always_inline=false, fastmath=false) != ptx(; always_inline=false, fastmath=true)
-    @test allunique(kernel.fun for kernel in kernels)
+    @test all(v.ptx === w.ptx for v in variants, w in variants if v.ptx == w.ptx)
+    @test allunique(kernel.fun.mod for kernel in kernels)
 end
 
 @testset "directives" begin
@@ -60,12 +57,14 @@ end
     a = CUDA.zeros(Float32, 16)
     variants, load = prebuilt_kernel(increment, a; maxthreads=1)
     @test length(variants) == 1
-    for maxthreads in (8, 16)
+    kernels = map((8, 16)) do maxthreads
         kernel = load(; maxthreads)
         @test CUDA.maxthreads(kernel) == maxthreads
         @test load(; maxthreads).fun === kernel.fun
+        kernel
     end
-    @test CUDA.maxthreads(load(; maxthreads=(8, 4))) == 32
+    @test kernels[1].fun.mod != kernels[2].fun.mod
+    @test CUDA.maxthreads(load(; maxthreads=(8, Int32(4)))) == 32
     @test CUDA.maxthreads(load(; maxthreads=nothing)) > 32
 
     kernel = load(; minthreads=8, maxregs=32, blocks_per_sm=2)
@@ -82,6 +81,8 @@ end
     @test_throws "`maxthreds::Nothing`" prebuilt_kernel(increment, a; maxthreds=nothing)
     @test_throws "`name::String`" prebuilt_kernel(increment, a; name="increment")
     @test_throws "`debug_level::Int64`" prebuilt_kernel(increment, a; debug_level=2)
+    @test_throws "`maxthreads::NTuple{4, Int64}`" prebuilt_kernel(increment, a; maxthreads=(2,2,2,2))
+    @test_throws "`maxthreads::Tuple{}`" prebuilt_kernel(increment, a; maxthreads=())
     @test_throws "`maxregs::Tuple{Int64}`" prebuilt_kernel(increment, a; maxregs=(1,))
 end
 

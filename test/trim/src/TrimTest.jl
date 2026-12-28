@@ -26,10 +26,17 @@ function kernels()
     host = Float32.(1:1000)
     a = CuArray(host)
     @cuda threads=256 blocks=cld(length(a), 256) increment!(a)
-    @cuda threads=128 maxthreads=128 always_inline=true scale!(a, 2f0)
+    ok = true
+    # options that aren't constant, at a single launch site
+    for maxthreads in (128, 64, 128)
+        kernel = @cuda launch=false maxthreads=maxthreads always_inline=true scale!(a, 2f0)
+        ok &= CUDACore.maxthreads(kernel) == maxthreads
+        kernel(a, 2f0; threads=maxthreads)
+    end
     expected = host .+ 1f0
-    expected[1:128] .*= 2f0
-    return Array(a) == expected
+    expected[1:128] .*= 4f0
+    expected[1:64] .*= 2f0
+    return ok && Array(a) == expected
 end
 
 @kernel function add!(a, @Const(b))
