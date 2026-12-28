@@ -23,6 +23,20 @@ import UnsafeAtomics
         @cuda threads=1024 kernel(a, one(T))
         @test Array(a)[1] == 1024
     end
+
+    # PTX's addition flushes Float32 subnormals on global memory, which LLVM 24 only accepts
+    # instead of a compare-and-swap loop when the IR says so (#3656)
+    @test @filecheck CUDA.code_llvm(Tuple{CuDeviceVector{Float32,1}}; raw=true) do a
+        @check "atomicrmw fadd {{.*}} !atomic.ignore.denormal.mode"
+        CUDA.atomic_add!(pointer(a), 1f0)
+        return
+    end
+    @test @filecheck CUDA.code_ptx(Tuple{CuDeviceVector{Float32,1}}) do a
+        @check "atom{{.*}}.global.add.f32"
+        @check_not "cas"
+        CUDA.atomic_add!(pointer(a), 1f0)
+        return
+    end
 end
 
 @testset "atomic_sub" begin
