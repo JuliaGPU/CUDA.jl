@@ -53,7 +53,9 @@ end
 # kernel launch infrastructure
 let CUDACompilerJob = CompilerJob{PTXCompilerTarget, CUDACompilerParams}
     precompile(Tuple{typeof(cufunction), typeof(identity), Type{Tuple{Nothing}}})
-    precompile(Tuple{typeof(link_kernel), Vector{UInt8}, String, GPUCompiler.Relocations})
+    precompile(Tuple{typeof(load_image), Vector{UInt8}})
+    precompile(Tuple{typeof(link_kernel), CuModule, String, GPUCompiler.Relocations})
+    precompile(Tuple{typeof(link_results), CuModule, CUDACompilerResults, Nothing})
 
     # GPUCompiler 2.0 caching pipeline (specialized for CUDACore's results struct)
     precompile(Tuple{typeof(compile_or_lookup), CUDACompilerJob})
