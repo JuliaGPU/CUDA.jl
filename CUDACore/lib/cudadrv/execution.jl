@@ -157,8 +157,8 @@ end
     end
 end
 
-@noinline function diagnose_launch_failure(f::CuFunction, err; blockdim, threaddim,
-                                           clusterdim, shmem)
+@noinline function diagnose_launch_failure(f::CuFunction, @nospecialize(err); blockdim,
+                                           threaddim, clusterdim, shmem)
     if !isa(err, CuError) || !in(err.code, [ERROR_INVALID_VALUE,
                                             ERROR_LAUNCH_OUT_OF_RESOURCES])
         rethrow()
