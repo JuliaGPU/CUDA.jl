@@ -56,7 +56,9 @@ export unsafe_cached_load
 # loaded at once. that matters before Volta, where `ld.global.nc` uses a separate cache.
 @inline function unsafe_cached_load(p::LLVMPtr{T,AS.Global}, i::Integer=1,
                                     ::Val{align}=Val(1)) where {T,align}
-    if isbitstype(T) && sizeof(T) in (4, 8, 16) && align >= sizeof(T)
+    # (Julia 1.10 doesn't infer the result of `in`, and `ldg_bits` lacks methods for other sizes)
+    if isbitstype(T) && (sizeof(T) == 4 || sizeof(T) == 8 || sizeof(T) == 16) &&
+       align >= sizeof(T)
         q = p + (Int(i)-1) * aligned_sizeof(T)
         reinterpret_bits(T, ldg_bits(Val(sizeof(T)), UInt64(UInt(q))))
     elseif isbitstype(T) && sizeof(T) > 0
