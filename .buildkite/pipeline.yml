@@ -101,7 +101,7 @@ steps:
     steps:
       # every toolkit of a major version uses the compiler of its newest toolkit (see
       # below), so only that toolkit runs the tests that depend on the compiler. the
-      # GPUArrays testsuite only runs with the newest toolkit, as part of the Julia jobs.
+      # full GPUArrays testsuite only runs with the newest toolkit, as part of the Julia jobs.
       - &cuda
         label: "CUDA {{matrix.cuda}}"
         plugins:
@@ -122,7 +122,6 @@ steps:
           setup:
             cuda:
               - "13.5"
-              - "12.9"
         commands: |
           # use the newest compiler in each major, including the EA compiler for CUDA 13
           case "{{matrix.cuda}}" in
@@ -131,6 +130,20 @@ steps:
             *) exit 1 ;;
           esac
           echo -e "[CUDA_Runtime_jll]\nversion = \"{{matrix.cuda}}\"\n\n[CUDA_Compiler_jll]\nversion = \"$${compiler}\"" >LocalPreferences.toml
+
+      # the newest CUDA 12 toolkit also runs the sparse tests of GPUArrays, which use cuSPARSE
+      - <<: *cuda
+        plugins:
+          - JuliaCI/julia#v1:
+              version: "1.13"
+          - JuliaCI/julia-test#v1:
+              test_args: "--quickfail core tools libraries gpuarrays/sparse"
+          - JuliaCI/julia-coverage#v1:
+              dirs: ["."]
+        matrix:
+          setup:
+            cuda:
+              - "12.9"
 
       # the other toolkits only differ in their runtime and libraries, so they only run the
       # tests that depend on those. together with the above, this tests the oldest and
