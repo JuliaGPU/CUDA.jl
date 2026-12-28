@@ -341,6 +341,37 @@ end
 By default, the destructor is only called when memory is reclaimed. If it is known not to
 wait for the GPU, pass `blocking=false` to have it called as soon as possible instead.
 
+### Caching resources in packages
+
+Packages that cache GPU resources, like buffers or plans, can have them released when an
+allocation runs out of memory, or when calling `CUDA.reclaim()`. Define a type for the cache, a
+method of [`CUDA.purge!`](@ref) that releases what isn't in use, and register the cache when
+the package is loaded:
+
+```julia
+using CUDA
+
+struct WorkspaceCache <: CUDA.Reclaimable
+    lock::ReentrantLock
+    idle::Vector{CuVector{UInt8}}
+end
+const workspaces = WorkspaceCache(ReentrantLock(), [])
+
+function CUDA.purge!(cache::WorkspaceCache)
+    # other tasks may be using the cache. (work on the GPU that still uses the arrays is not
+    # affected, as their memory is only freed after that)
+    idle = @lock cache.lock splice!(cache.idle, eachindex(cache.idle))
+    foreach(CUDA.unsafe_free!, idle)
+end
+
+__init__() = CUDA.register_reclaimable!(workspaces)
+```
+
+If tasks hold on to resources that can be created again, e.g., in their task-local storage,
+also define a method of [`CUDA.drop!`](@ref) that removes those of the current task.
+
+AMDGPU.jl has the same interface, without `drop!`.
+
 ### Memory for CUDA libraries
 
 Some CUDA libraries, like cuDSS, cuStateVec and cuTensorNet, take the device memory they
