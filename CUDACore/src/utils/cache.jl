@@ -13,9 +13,7 @@ claim!(c::HandleClaim) = (Base.@atomicreplace c.claimed false => true).success
 struct HandleOwner
     task::WeakRef
     wrapper::WeakRef    # weak, so that the wrapper can still be collected
-    claim::HandleClaim
-    release::Any
-    ctx::Any            # a `CuContext` or `nothing`, see `ReleaseAction`
+    release::Callback   # releases the wrapper, unless the garbage collector claimed it first
 end
 
 struct HandleCache{K,V} <: Reclaimable
@@ -118,15 +116,19 @@ with `push!(cache, key, handle)` after releasing anything else. Neither the hand
 is released along with it may be used after the task has finished (e.g., by returning it
 from the task).
 """
-function handle_finalizer(release, wrapper, cache::HandleCache{K,V}, key::K, handle::V;
-                          ctx=context()) where {K,V}
+function handle_finalizer(release, wrapper::W, cache::HandleCache{K,V}, key::K, handle::V;
+                          ctx=context()) where {W,K,V}
     claim = HandleClaim(false)
     resource_finalizer(wrapper; blocking=false, ctx) do wrapper
         claim!(claim) && release(wrapper)
     end
+    # (only called while the wrapper is alive, see `reclaim_finished!`)
+    ref = WeakRef(wrapper)
+    release_finished = Callback() do
+        claim!(claim) && discard(ReleaseAction(release, ref.value::W, ctx, false))
+    end
     @lock cache.lock begin
-        cache.owners[key=>handle] =
-            HandleOwner(WeakRef(current_task()), WeakRef(wrapper), claim, release, ctx)
+        cache.owners[key=>handle] = HandleOwner(WeakRef(current_task()), ref, release_finished)
     end
     return wrapper
 end
@@ -157,10 +159,7 @@ function reclaim_finished!(cache::HandleCache{K,V}, key::K) where {K,V}
         found
     end
     owner === nothing && return false
-    # (unless the garbage collector claimed it first)
-    if claim!(owner.claim)
-        discard(ReleaseAction(owner.release, wrapper, owner.ctx, false))
-    end
+    GC.@preserve wrapper owner.release()
     return true
 end
 
