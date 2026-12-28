@@ -108,4 +108,5 @@ end
     kernel() = return
     @test_throws "cannot be combined with `codegen=:nvvm`" @cuda launch=false codegen=:nvvm ptx=v"8.0" kernel()
     @test_throws "`codegen` must be one of" @cuda launch=false codegen=:foo kernel()
+    @test_throws "`toolchain` cannot be set" @cuda launch=false toolchain=:julia kernel()
 end

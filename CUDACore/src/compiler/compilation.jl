@@ -313,6 +313,9 @@ end
                                          kernel_param_budget=nothing, kwargs...)
     codegen in (:nvptx, :nvvm) ||
         throw(ArgumentError("`codegen` must be one of :nvptx, :nvvm; got $(repr(codegen))"))
+    # (the PTX versions and devices we select from are those of `llvm_toolchain`)
+    haskey(kwargs, :toolchain) &&
+        throw(ArgumentError("`toolchain` cannot be set for individual kernels; use GPUCompiler's `toolchain` preference"))
 
     # `cap=` is the deprecated old name for `arch=` (matches nvcc/ptxas `-arch`).
     if cap !== nothing
@@ -381,6 +384,7 @@ end
     # create GPUCompiler objects
     target = PTXCompilerTarget(; cap=base_version(llvm_sm), ptx=llvm_ptx,
                                  feature_set=llvm_sm.feature_set, backend=codegen,
+                                 toolchain=llvm_toolchain,
                                  system_atomics, debuginfo=true, kwargs...)
     ptxas_flags = ptxas_flags_tuple(ptxas_flags)
     params = CUDACompilerParams(; sm=ptxas_sm, ptx=ptxas_ptx, rdc, ptxas_flags)

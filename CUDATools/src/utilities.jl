@@ -80,7 +80,7 @@ function versioninfo(io::IO=stdout)
 
     println(io, "Toolchain:")
     println(io, "- Julia: $VERSION")
-    println(io, "- LLVM: $(LLVM.version())")
+    println(io, "- LLVM: $(LLVM.version()) (NVPTX back-end: $(CUDACore.nvptx_llvm_version))")
     println(io)
 
     env = filter(var->startswith(var, "JULIA_CUDA"), keys(ENV))
