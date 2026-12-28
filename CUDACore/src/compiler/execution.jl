@@ -455,19 +455,17 @@ ordered_managed(managed::AbstractVector{<:Managed}) =
 function with_ordered_managed(f::F, ordered::Union{AbstractVector{<:Managed},
                                                    Tuple{Vararg{Managed}}};
                               stream::CuStream=stream()) where {F}
-    # (taking ownership of the memory and using it is a single submission)
-    capture_submission(stream) do
-        acquired = acquire_managed(ordered, stream)
-        try
-            return f()
-        finally
-            release_managed(acquired)
-        end
+    acquired = acquire_managed(ordered, stream)
+    try
+        return f()
+    finally
+        release_managed(acquired)
     end
 end
 
 # (concretely typed, as `release_managed` is called out of line too)
 struct AcquiredManaged{T}
+    scope::Union{Nothing,CaptureScope}
     tls::TaskLocalState
     ordered::T
     stream::CuStream
@@ -480,6 +478,21 @@ end
 # operation stream, returning what to pass to `release_managed`. kept out of line, as the
 # kernel launch code that uses it is compiled for every kernel.
 @noinline function acquire_managed(ordered, stream::CuStream)
+    # taking ownership of the memory and using it is a single submission of a capture. this
+    # doesn't use `capture_submission`, as a closure that launches the kernel would be
+    # compiled for every kernel.
+    scope = current_capture_scope()
+    scope === nothing && return acquire_managed(ordered, stream, scope)
+    enter_submission(scope, stream)
+    try
+        return acquire_managed(ordered, stream, scope)
+    catch
+        unlock(scope.lock)
+        rethrow()
+    end
+end
+
+function acquire_managed(ordered, stream::CuStream, scope::Union{Nothing,CaptureScope})
     tls = task_local_state!()
     state = active_state(tls)
     capturing = is_capturing(stream)
@@ -496,13 +509,17 @@ end
     # submits to `stream` (see `convert(::Type{CuPtr}, ::Managed)`)
     old_stream, old_capturing = tls.operation_stream, tls.operation_capturing
     tls.operation_stream, tls.operation_capturing = stream, capturing
-    return AcquiredManaged(tls, ordered, stream, capturing, old_stream, old_capturing)
+    return AcquiredManaged(scope, tls, ordered, stream, capturing, old_stream, old_capturing)
 end
 
 @noinline function release_managed(acquired::AcquiredManaged)
-    (; tls, ordered, stream, capturing, old_stream, old_capturing) = acquired
-    tls.operation_stream, tls.operation_capturing = old_stream, old_capturing
-    unlock_managed(ordered, stream, capturing)
+    (; scope, tls, ordered, stream, capturing, old_stream, old_capturing) = acquired
+    try
+        tls.operation_stream, tls.operation_capturing = old_stream, old_capturing
+        unlock_managed(ordered, stream, capturing)
+    finally
+        scope === nothing || unlock(scope.lock)
+    end
 end
 
 # memory is stamped with the epoch of its stream once the operation using it has been
@@ -539,10 +556,9 @@ restamp!(memory::Managed, stream::CuStream, epoch::UInt64) =
     (memory.stream == stream && (memory.epoch = epoch); return)
 
 function managed_kernel_launch(backend, kernel, arguments, managed; kwargs...)
-    # tasks that are part of a capture submit while holding its lock (see `CaptureScope`)
-    current_capture_scope() === nothing ||
-        return scoped_kernel_launch(backend, kernel, arguments, managed; kwargs...)
-    isempty(managed) && return kernel_launch(backend, kernel, arguments; kwargs...)
+    # (tasks that are part of a capture always need to enter its scope)
+    isempty(managed) && current_capture_scope() === nothing &&
+        return kernel_launch(backend, kernel, arguments; kwargs...)
     target_stream = haskey(kwargs, :stream) ? kwargs[:stream] : stream()
     acquired = acquire_kernel_managed(managed, target_stream)
     try
@@ -581,20 +597,6 @@ end
     # run finalizers, which may launch kernels that use the pool while it's being updated.
     length(buffers) < MANAGED_BUFFERS && push!(buffers, buffer)
     return
-end
-
-# (not specialized, nor inferred for the arguments, as it would be compiled for every
-# kernel, but only used by tasks that are part of a capture)
-@noinline Base.@nospecializeinfer function scoped_kernel_launch(
-        @nospecialize(backend), @nospecialize(kernel), @nospecialize(arguments), managed;
-        kwargs...)
-    target_stream = haskey(kwargs, :stream) ? kwargs[:stream] : stream()
-    capture_submission(target_stream) do
-        isempty(managed) && return kernel_launch(backend, kernel, arguments; kwargs...)
-        with_managed(managed; stream=target_stream) do
-            kernel_launch(backend, kernel, arguments; kwargs...)
-        end
-    end
 end
 
 # convert CUDA host pointers to device pointers

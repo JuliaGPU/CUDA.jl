@@ -664,6 +664,29 @@ end
     @test err isa TaskFailedException && err.task.exception isa CaptureError
     notify(done)
     @test length(fetch(other)) == 0
+
+    # a launch that fails doesn't keep other tasks from using the same memory
+    function increment(a)
+        i = threadIdx().x
+        @inbounds a[i] += 1f0
+        return
+    end
+    local launch_error
+    graph = capture() do
+        launch_error = try
+            # (an invalid configuration, which is only detected after locking the memory)
+            fetch(Threads.@spawn @cuda threads=-1 increment(a))
+            nothing
+        catch err
+            err
+        end
+        fetch(Threads.@spawn @cuda threads=16 increment(a))
+    end
+    @test launch_error isa TaskFailedException &&
+          launch_error.task.exception isa InexactError
+    a .= 0
+    instantiate(graph)()
+    @test Array(a) == fill(1f0, 16)
 end
 
 @testset "@captured" begin
