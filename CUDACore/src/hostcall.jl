@@ -363,8 +363,7 @@ function handle_queued_hostcalls_locked(queued::Int)
                     batch
                 end
             end
-            # in the latest world, like `invokelatest`
-            Base.invokelatest(handle_hostcalls, batch)
+            ccall(hostcall_handler[], Cvoid, (Any,), batch)
         end
     finally
         if caller_ctx !== nothing
@@ -375,6 +374,11 @@ function handle_queued_hostcalls_locked(queued::Int)
     end
     return
 end
+
+# `handle_hostcalls`, as a function pointer. it is only set when starting the server, so that
+# trimmed programs without hostcalls, which also get here when synchronizing, don't contain
+# the handler. (this also runs it in the latest world)
+const hostcall_handler = Ref{Ptr{Cvoid}}(C_NULL)
 
 function handle_hostcalls(batch::HostcallQueue)
     for (area, target, payload) in batch
@@ -752,6 +756,8 @@ function hostcall_server_start()
         precompile(hostcall_server_main, (HostcallServer,))
         precompile(service_port!, (HostcallArea, Int))
         precompile(call_target, (HostcallArea, HostcallTarget, Vector{Any}))
+
+        hostcall_handler[] = @cfunction(handle_hostcalls, Cvoid, (Ref{HostcallQueue},))
 
         # the task that handles asynchronous calls (which shouldn't become part of a graph that
         # this task is capturing)
