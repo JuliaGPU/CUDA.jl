@@ -143,6 +143,7 @@ when kernels print a lot
   or that work on another stream was still writing. `CUDA.kernel_launch(kernel, call)` uses
   the arrays captured by the function of `call`, also if `kernel` was compiled for another
   call.
+- Enzyme's reverse mode supports kernels whose function captures arrays that are constant.
 
 *Minor changes*:
 

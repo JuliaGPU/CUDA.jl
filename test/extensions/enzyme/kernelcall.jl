@@ -51,6 +51,17 @@ function weighted_scale_other_callable!(y, x, w, a)
     return nothing
 end
 
+function weighted_scale_cuda!(y, x, w, a)
+    @cuda threads=length(y) WeightedScale(w)(y, x, a)
+    return nothing
+end
+
+function weighted_scale_launch_false!(y, x, w, a)
+    kernel = @cuda launch=false WeightedScale(w)(y, x, a)
+    kernel(y, x, a; threads = length(y))
+    return nothing
+end
+
 # launching a kernel object that captures an array
 function launch_kernel!(kernel, y, x, a)
     kernel(y, x, a; threads = length(y))
@@ -96,7 +107,7 @@ end
                                                Duplicated(y, dy), Duplicated(x, dx),
                                                Const(w), Const(2.0))
 
-    for f in (weighted_scale_capture!,)
+    for f in (weighted_scale_capture!, weighted_scale_cuda!, weighted_scale_launch_false!)
         dx = CUDA.ones(32)
         dy = CUDA.zeros(32)
         Enzyme.autodiff(Forward, f, Const, Duplicated(y, dy), Duplicated(x, dx), Const(w),

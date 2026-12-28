@@ -272,8 +272,8 @@ const KernelPipeline = typeof(CUDACore.kernel_pipeline)
 end
 
 @inline function primal_kernel(backend, f, compiler_kwargs, args...)
-    tt = Tuple{map(arg -> Core.Typeof(cudaconvert(arg.val)), args)...}
-    return CUDACore.kernel_compile(backend, f, tt; compiler_kwargs...)
+    call = CUDACore.KernelCall(f, map(arg -> arg.val, args)...; backend)
+    return CUDACore.kernel_compile(call; compiler_kwargs...)
 end
 
 function EnzymeCore.EnzymeRules.forward(config, ofn::Const{KernelPipeline}, ::Type{RT},
