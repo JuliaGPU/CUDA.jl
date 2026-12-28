@@ -897,6 +897,16 @@ let
 
     md2 = CuModuleFile(joinpath(@__DIR__, "ptx/vadd.ptx"))
     @test md != md2
+
+    # with options, which aren't modified
+    options = Dict{CUDACore.CUjit_option,Any}(CUDACore.JIT_LOG_VERBOSE => true)
+    md3 = CuModule(ptx, options)
+    @test CuFunction(md3, "vadd") isa CuFunction
+    @test collect(keys(options)) == [CUDACore.JIT_LOG_VERBOSE]
+
+    # errors contain the log of the PTX compiler
+    @test_throws "instruction: 'foo'" CuModule(replace(ptx, "ret;" => "foo;"))
+    @test_throws "instruction: 'foo'" CuModule(replace(ptx, "ret;" => "foo;"), options)
 end
 
 @test_throws Exception CuModule("foobar")

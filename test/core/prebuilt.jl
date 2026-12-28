@@ -5,10 +5,10 @@ using CUDACore: GPUCompiler
 function prebuilt_kernel(f, args...; kwargs...)
     tt = Tuple{map(x -> typeof(cudaconvert(x)), args)...}
     kw = values(kwargs)
-    images = GPUCompiler.prebuild(CUDACore.KernelLinker{typeof(kw)}, typeof(f), tt,
-                                  Tuple{CuContext,typeof(kw)})
-    return images, function (; kwargs...)
-        linked = GPUCompiler.load_prebuilt(images, (context(), values(kwargs)))
+    variants = GPUCompiler.prebuild(CUDACore.KernelLinker{typeof(kw)}, typeof(f), tt,
+                                    Tuple{CuContext,typeof(kw)})
+    return variants, function (; kwargs...)
+        linked = GPUCompiler.load_prebuilt(variants, (context(), values(kwargs)))
         CUDACore.HostKernel{typeof(f),tt}(f, linked.fun, linked.state, linked.param_spill)
     end
 end
@@ -21,39 +21,68 @@ end
 
 @testset "launch" begin
     a = CUDA.zeros(Float32, 16)
-    images, load = prebuilt_kernel(increment, a)
-    @test length(images) == 1
+    variants, load = prebuilt_kernel(increment, a)
+    @test length(variants) == 1
     load()(a; threads=16)
     @test Array(a) == ones(Float32, 16)
 
+    # no arguments
     _, load = prebuilt_kernel(() -> nothing)
     load()()
 end
 
-@testset "options" begin
+@testset "variants" begin
+    # every value of these options is compiled
     a = CUDA.zeros(Float32, 16)
-    images, load = prebuilt_kernel(increment, a; name=nothing, always_inline=false,
-                                   fastmath=false, rdc=false, maxthreads=1)
-    @test length(images) == 4
-
-    # the values aren't known when compiling the kernel
-    for maxthreads in (8, 16), fastmath in (false, true)
-        kernel = load(; always_inline=true, fastmath, rdc=false, maxthreads)
-        @test CUDA.maxthreads(kernel) == maxthreads
-        kernel(a; threads=8)
-        @test load(; always_inline=true, fastmath, rdc=false, maxthreads).fun === kernel.fun
+    variants, load = prebuilt_kernel(increment, a; name=nothing, always_inline=false,
+                                     fastmath=false, rdc=false)
+    options = [(; always_inline, fastmath) for always_inline in (false, true)
+                                           for fastmath in (false, true)]
+    @test [(; v.always_inline, v.fastmath) for v in variants] == options
+    kernels = map(options) do kw
+        kernel = load(; kw..., rdc=false)
+        kernel(a; threads=16)
+        @test load(; kw..., rdc=false).fun === kernel.fun
+        kernel
     end
-    @test Array(a) == [fill(4f0, 8); zeros(Float32, 8)]
-    @test CUDA.maxthreads(load(; maxthreads=nothing)) > 16
-    load(; minthreads=8, maxregs=32, blocks_per_sm=2)(a; threads=8)
+    @test Array(a) == fill(4f0, 16)
 
-    _, load = prebuilt_kernel(increment, a; maxthreads=(8, 4))
+    # variants with the same code share it, but are loaded separately
+    ptx(; kw...) = only(v.ptx for v in variants if (; v.always_inline, v.fastmath) == values(kw))
+    @test ptx(; always_inline=false, fastmath=false) === ptx(; always_inline=true, fastmath=false)
+    @test ptx(; always_inline=false, fastmath=true) === ptx(; always_inline=true, fastmath=true)
+    @test ptx(; always_inline=false, fastmath=false) != ptx(; always_inline=false, fastmath=true)
+    @test allunique(kernel.fun for kernel in kernels)
+end
+
+@testset "directives" begin
+    # the values aren't known when compiling the kernel
+    a = CUDA.zeros(Float32, 16)
+    variants, load = prebuilt_kernel(increment, a; maxthreads=1)
+    @test length(variants) == 1
+    for maxthreads in (8, 16)
+        kernel = load(; maxthreads)
+        @test CUDA.maxthreads(kernel) == maxthreads
+        @test load(; maxthreads).fun === kernel.fun
+    end
     @test CUDA.maxthreads(load(; maxthreads=(8, 4))) == 32
+    @test CUDA.maxthreads(load(; maxthreads=nothing)) > 32
 
+    kernel = load(; minthreads=8, maxregs=32, blocks_per_sm=2)
+    @test CUDA.registers(kernel) <= 32
+    kernel(a; threads=8)
+    @test Array(a) == [ones(Float32, 8); zeros(Float32, 8)]
+    @test_throws CuError kernel(a; threads=4)
+end
+
+@testset "unsupported options" begin
+    a = CUDA.zeros(Float32, 16)
+    _, load = prebuilt_kernel(increment, a)
     @test_throws "relocatable device code" load(; rdc=true)
     @test_throws "`maxthreds::Nothing`" prebuilt_kernel(increment, a; maxthreds=nothing)
     @test_throws "`name::String`" prebuilt_kernel(increment, a; name="increment")
     @test_throws "`debug_level::Int64`" prebuilt_kernel(increment, a; debug_level=2)
+    @test_throws "`maxregs::Tuple{Int64}`" prebuilt_kernel(increment, a; maxregs=(1,))
 end
 
 @testset "spilled parameters" begin
