@@ -127,7 +127,7 @@ function release_now(retired::RetiredOwner)
   stream = retired.managed.stream
   ctx = retired.managed.stream_ctx
   if on_per_thread_stream(stream)
-    destroy_later(synchronize_and(identity, retired.managed.stream_ctx), retired.owner)
+    destroy_later(synchronize_and(identity, retired.managed.stream_ctx), retired)
     return
   end
   idle = try
@@ -144,7 +144,7 @@ function release_now(retired::RetiredOwner)
     end
   catch
     # the memory may still be in use, so keep the owner alive until reclaiming memory
-    destroy_later(synchronize_and(identity, retired.managed.stream_ctx), retired.owner)
+    destroy_later(synchronize_and(identity, retired.managed.stream_ctx), retired)
     rethrow()
   end
   hold!(ReleaseAction(identity, retired.owner, nothing, false), idle)

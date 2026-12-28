@@ -9,6 +9,7 @@
 
 mutable struct Retired
   const resource::Any
+  const release::Callback   # `release_now(resource)`
   next::Union{Nothing,Retired}
 end
 
@@ -29,7 +30,7 @@ end
 # can be called from a finalizer: doesn't switch tasks, take locks or call into CUDA.
 # `release_now(resource)` is called later on, by a regular task.
 function retire!(resource)
-  node = Retired(resource, nothing)
+  node = Retired(resource, Callback(() -> release_now(resource)), nothing)
   push_retired!(node, node)
   return
 end
@@ -97,11 +98,17 @@ end
 
 ## deferred cleanup of arbitrary objects
 
-struct ReleaseAction{F,T}
-  f::F
-  obj::T
+struct ReleaseAction
+  release::Callback         # `f(obj)`
+  obj::Any
   ctx::Union{Nothing,CuContext}
   blocking::Bool
+
+  ReleaseAction(f::F, obj::T, ctx, blocking) where {F,T} =
+    new(Callback(() -> f(obj)), obj, ctx, blocking)
+  # only keeps `obj` alive, whose type doesn't need to be known
+  ReleaseAction(::typeof(identity), @nospecialize(obj), ctx, blocking) =
+    new(Callback(Returns(nothing)), obj, ctx, blocking)
 end
 
 @public resource_finalizer
@@ -143,22 +150,20 @@ function resource_finalizer(obj)
   return obj
 end
 
-function defer_release(f, obj; blocking=false, ctx=nothing)
+function defer_release(f::F, obj; blocking=false, ctx=nothing) where {F}
   discard(ReleaseAction(f, obj, ctx, blocking))
   return
 end
 
-destroy_later(f, obj) = defer_release(f, obj; blocking=true)
+destroy_later(f::F, obj) where {F} = defer_release(f, obj; blocking=true)
 
 # destroying a context releases its resources, and their handles may be reused afterwards,
 # so resources of a destroyed context are dropped instead of released
 function run_release(action::ReleaseAction)
   if action.ctx === nothing
-    Base.invokelatest(action.f, action.obj)
+    action.release()
   elseif isvalid(action.ctx)
-    context!(action.ctx) do
-      Base.invokelatest(action.f, action.obj)
-    end
+    context!(() -> action.release(), action.ctx)
   end
   return
 end
@@ -314,7 +319,7 @@ function drain_retired(limit::Int=typemax(Int))
           end
           Base.@atomic :monotonic retired_backlog.head = node.next
           try
-            release_now(node.resource)
+            node.release()
           catch err
             release_failed!(ReleaseAction(identity, node.resource, nothing, false),
                             err, catch_backtrace())

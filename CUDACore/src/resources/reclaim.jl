@@ -81,7 +81,7 @@ function reclaim_step(level::ReclaimLevel, dev::CuDevice, stream_ordered::Bool)
     # captures may not be interfered with, e.g., by synchronizing the device
     capturing = active_captures[] > 0
     if level == RECLAIM_DROP && !capturing
-        foreach_reclaimable(drop!)
+        foreach_reclaimable(entry -> entry.drop())
     end
     if level >= RECLAIM_GC
         GC.gc(true)
@@ -123,8 +123,8 @@ function purge_resources!()
         # stream) may put memory in a cache, and purging a cache may hold resources again,
         # so do this before and after purging the caches.
         purge!(resource_holds)
-        foreach_reclaimable() do resource
-            resource === resource_holds || purge!(resource)
+        foreach_reclaimable() do entry
+            entry.resource === resource_holds || entry.purge()
         end
         purge!(resource_holds)
     end

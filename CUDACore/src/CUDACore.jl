@@ -15,7 +15,7 @@ using GPUArrays: allowscalar, @allowscalar
 @public allowscalar, @allowscalar
 
 using GPUToolbox
-using GPUToolbox: parse_launch_macro, partition_kwargs
+using GPUToolbox: Callback, parse_launch_macro, partition_kwargs
 @public i32
 
 using NVML: NVML, is_tegra

@@ -32,7 +32,12 @@ Destroy idle cached resources owned by `r`. Default: do nothing.
 """
 purge!(::Reclaimable) = nothing
 
-const reclaimables = Reclaimable[]
+struct RegisteredReclaimable
+    resource::Reclaimable
+    drop::Callback      # `drop!(resource)`
+    purge::Callback     # `purge!(resource)`
+end
+const reclaimables = RegisteredReclaimable[]
 const reclaimables_lock = ReentrantLock()
 
 """
@@ -44,7 +49,9 @@ Idempotent; returns `r`. Call from the owning package's `__init__`
 """
 function register_reclaimable!(r::Reclaimable)
     @lock reclaimables_lock begin
-        r in reclaimables || push!(reclaimables, r)
+        any(entry -> entry.resource === r, reclaimables) ||
+            push!(reclaimables, RegisteredReclaimable(r, Callback(() -> drop!(r)),
+                                                      Callback(() -> purge!(r))))
     end
     return r
 end
@@ -52,13 +59,13 @@ end
 # Snapshot the registry under the lock, then run callbacks unlocked
 # (Base.atexit-style): callbacks may take a while and may transitively
 # trigger reclaim, so we don't want to hold the lock across them.
-function foreach_reclaimable(f)
+function foreach_reclaimable(f::F) where {F}
     snapshot = @lock reclaimables_lock copy(reclaimables)
-    for r in snapshot
+    for entry in snapshot
         try
-            f(r)
+            f(entry)
         catch ex
-            @error "reclaim callback failed" type=typeof(r) exception=(ex, catch_backtrace())
+            @error "reclaim callback failed" type=typeof(entry.resource) exception=(ex, catch_backtrace())
         end
     end
 end
