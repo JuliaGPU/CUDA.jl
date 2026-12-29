@@ -25,8 +25,9 @@ import UnsafeAtomics
     end
 
     # PTX's addition flushes Float32 subnormals on global memory, which LLVM 24 only accepts
-    # instead of a compare-and-swap loop when the IR says so (#3656)
-    @test @filecheck CUDA.code_llvm(Tuple{CuDeviceVector{Float32,1}}; raw=true) do a
+    # instead of a compare-and-swap loop when the IR says so (#3656). libNVVM always selects
+    # the instruction, so GPUCompiler only annotates the IR for NVPTX.
+    @test @filecheck CUDA.code_llvm(Tuple{CuDeviceVector{Float32,1}}; raw=true, codegen=:nvptx) do a
         @check "atomicrmw fadd {{.*}} !atomic.ignore.denormal.mode"
         CUDA.atomic_add!(pointer(a), 1f0)
         return
