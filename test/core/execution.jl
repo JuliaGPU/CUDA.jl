@@ -167,6 +167,91 @@ end
 end
 
 
+# a callable whose conversion isn't idempotent
+struct WriteDoubled
+    value::Int
+end
+Adapt.adapt_structure(to::CUDA.KernelAdaptor, f::WriteDoubled) = WriteDoubled(2 * f.value)
+(f::WriteDoubled)(output) = (output[] = f.value; return)
+
+@testset "kernels convert their function once" begin
+    output = CuArray([0])
+    tt = Tuple{typeof(cudaconvert(output))}
+    for kernel in (@cuda(launch=false, WriteDoubled(3)(output)),
+                   cufunction(cudaconvert(WriteDoubled(3)), tt))
+        output .= 0
+        kernel(output)
+        @test Array(output) == [6]
+    end
+end
+
+
+@testset "kernels with captured arrays" begin
+    function copy_first(output, input)
+        output[] = input[]
+        return
+    end
+    copy_from(input) = output -> copy_first(output, input)
+    output = CuArray([0])
+
+    # a kernel keeps the arrays it captures alive
+    @noinline function capturing_kernel()
+        input = CuArray([11])
+        kernel = @cuda launch=false copy_from(input)(output)
+        return kernel, WeakRef(input)
+    end
+    kernel, input = capturing_kernel()
+    GC.gc(true)
+    @test input.value !== nothing
+    kernel(output)
+    @test Array(output) == [11]
+
+    # launching a call uses what its function captures, also with a kernel that was
+    # compiled for another call
+    call = CUDA.KernelCall(copy_from(CuArray([12])), output)
+    kernel = CUDA.kernel_compile(call)
+    other_call = CUDA.KernelCall(copy_from(CuArray([13])), output)
+    CUDA.kernel_launch(kernel, other_call)
+    @test Array(output) == [13]
+    CUDA.kernel_launch(kernel, call)
+    @test Array(output) == [12]
+    @test_throws "cannot launch a kernel" CUDA.kernel_launch(
+        kernel, CUDA.KernelCall(copy_first, output, output))
+
+    # launches are ordered after other uses of captured arrays
+    function spin_then_write(a, cycles)
+        t0 = clock(UInt64)
+        while clock(UInt64) - t0 < cycles end
+        a[] = 14
+        return
+    end
+    function write_zero(a)
+        a[] = 0
+        return
+    end
+    s = CuStream()
+    launch_kernel(output, input) =
+        (@cuda launch=false copy_from(input)(output))(output; stream=s)
+    launch_other_call(output, input) =
+        CUDA.kernel_launch(kernel, CUDA.KernelCall(copy_from(input), output); stream=s)
+    for launch in (launch_kernel, launch_other_call)
+        # compile up front, so that compiling during the test can't outlast the delay
+        launch(CuArray([0]), CuArray([0]))
+        @cuda spin_then_write(CuArray([0]), UInt64(0))
+
+        # `output` is only used on `s`, so that it doesn't order the launch by itself
+        input = CuArray([0])
+        output = CuArray{Int}(undef, 1)
+        @cuda stream=s write_zero(output)
+        device_synchronize()
+        @cuda spin_then_write(input, UInt64(200_000_000))
+        launch(output, input)
+        device_synchronize()
+        @test Array(output) == [14]
+    end
+end
+
+
 @testset "compilation params" begin
     llvm22 = CUDACore.llvm_compat(v"22")
     @test CUDACore.default_ptx_versions(llvm22, CUDACore.ptxas_compat(v"12.9")) ==

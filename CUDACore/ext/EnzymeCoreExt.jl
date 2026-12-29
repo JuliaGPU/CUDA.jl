@@ -27,6 +27,10 @@ end
 function EnzymeCore.EnzymeRules.inactive(::typeof(cufunction), args...; kwargs...)
     return nothing
 end
+function EnzymeCore.EnzymeRules.inactive(::typeof(CUDACore.kernel_compile),
+                                         ::CUDACore.KernelCall{CUDACore.LLVMBackend}; kwargs...)
+    return nothing
+end
 # handles of the driver have no derivative, also when they are stored or passed as a keyword
 # argument
 for T in (:CuContext, :CuPrimaryContext, :CuStream, :CuEvent, :CuModule, :CuFunction,
@@ -224,7 +228,7 @@ function augmented_launch(config, f::F, ::Val{ModifiedBetween}, launch_kwargs, c
     TapeType = EnzymeCore.tape_type(
         EnzymeCore.compiler_job_from_backend(CUDABackend(), typeof(Base.identity), Tuple{Float64}),
         ReverseSplitModified(EnzymeCore.set_runtime_activity(ReverseSplitWithPrimal, config), Val(ModifiedBetween)),
-        Const{F},
+        Const{typeof(cudaconvert(f))},
         Const{Nothing},
         device_types(args...)...,
     )
@@ -268,8 +272,8 @@ const KernelPipeline = typeof(CUDACore.kernel_pipeline)
 end
 
 @inline function primal_kernel(backend, f, compiler_kwargs, args...)
-    tt = Tuple{map(arg -> Core.Typeof(cudaconvert(arg.val)), args)...}
-    return CUDACore.kernel_compile(backend, f, tt; compiler_kwargs...)
+    call = CUDACore.KernelCall(f, map(arg -> arg.val, args)...; backend)
+    return CUDACore.kernel_compile(call; compiler_kwargs...)
 end
 
 function EnzymeCore.EnzymeRules.forward(config, ofn::Const{KernelPipeline}, ::Type{RT},
@@ -322,29 +326,32 @@ end
 # a kernel object obtained from `@cuda launch=false` or `cufunction` is launched by
 # calling it with host arguments, converting them along the way
 
-function EnzymeCore.EnzymeRules.forward(config, ofn::EnzymeCore.Annotation{CUDACore.HostKernel{F,TT}},
+host_function(kernel::CUDACore.HostKernel) =
+    kernel.source === nothing ? kernel.f : kernel.source
+
+function EnzymeCore.EnzymeRules.forward(config, ofn::EnzymeCore.Annotation{<:CUDACore.HostKernel},
                                         ::Type{Const{Nothing}},
                                         args::Vararg{EnzymeCore.Annotation, N};
-                                        kwargs...) where {F, TT, N}
-    forward_launch(config, ofn.val.f, (; kwargs...), (;), args...)
+                                        kwargs...) where {N}
+    forward_launch(config, host_function(ofn.val), (; kwargs...), (;), args...)
     return nothing
 end
 
-function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::EnzymeCore.Annotation{CUDACore.HostKernel{F,TT}},
+function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::EnzymeCore.Annotation{<:CUDACore.HostKernel},
                                                  ::Type{Const{Nothing}},
                                                  args::Vararg{EnzymeCore.Annotation, N};
-                                                 kwargs...) where {F, TT, N}
+                                                 kwargs...) where {N}
     # `overwritten(config)` covers `(kernel, args...)`, matching `(f, args...)`
-    subtape = augmented_launch(config, ofn.val.f, Val(EnzymeRules.overwritten(config)),
+    subtape = augmented_launch(config, host_function(ofn.val), Val(EnzymeRules.overwritten(config)),
                                (; kwargs...), (;), args...)
     return AugmentedReturn{Nothing,Nothing,CuArray}(nothing, nothing, subtape)
 end
 
-function EnzymeCore.EnzymeRules.reverse(config, ofn::EnzymeCore.Annotation{CUDACore.HostKernel{F,TT}},
+function EnzymeCore.EnzymeRules.reverse(config, ofn::EnzymeCore.Annotation{<:CUDACore.HostKernel},
                                         ::Type{Const{Nothing}}, subtape,
                                         args::Vararg{EnzymeCore.Annotation, N};
-                                        kwargs...) where {F, TT, N}
-    reverse_launch(config, ofn.val.f, Val(EnzymeRules.overwritten(config)), subtape,
+                                        kwargs...) where {N}
+    reverse_launch(config, host_function(ofn.val), Val(EnzymeRules.overwritten(config)), subtape,
                    (; kwargs...), (;), args...)
     return ntuple(_ -> nothing, Val(N))
 end
@@ -448,13 +455,13 @@ end
 end
 
 # The meta-kernels are compiled for the host callable and arguments of the call, with the
-# default compiler options, like those of the `HostKernel` rules. `kernel_launch` launches the
-# callable of the kernel, and converts the arguments of the call to the signature the kernel
-# was compiled for, so reject a call that does not match the kernel. As the meta-kernels
-# convert the host arguments again, they see host state that changed after the call was
-# constructed, like a `Ref` that was assigned to in between.
+# default compiler options, like those of the `HostKernel` rules. `kernel_launch` converts the
+# arguments of the call to the signature the kernel was compiled for, so reject a call that
+# does not match it. As the meta-kernels convert the host arguments again, they see host
+# state that changed after the call was constructed, like a `Ref` that was assigned to in
+# between.
 function check_call(kernel::CUDACore.HostKernel{F,TT}, call::CUDACore.KernelCall) where {F,TT}
-    if call.f !== kernel.f || CUDACore.argument_types(call.arguments) != TT
+    if !(call.f isa F) || CUDACore.argument_types(call.arguments) != TT
         throw(ArgumentError("Enzyme cannot differentiate the launch of a kernel with a call that it was not compiled for"))
     end
 end

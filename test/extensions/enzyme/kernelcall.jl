@@ -51,6 +51,23 @@ function weighted_scale_other_callable!(y, x, w, a)
     return nothing
 end
 
+function weighted_scale_cuda!(y, x, w, a)
+    @cuda threads=length(y) WeightedScale(w)(y, x, a)
+    return nothing
+end
+
+function weighted_scale_launch_false!(y, x, w, a)
+    kernel = @cuda launch=false WeightedScale(w)(y, x, a)
+    kernel(y, x, a; threads = length(y))
+    return nothing
+end
+
+# launching a kernel object that captures an array
+function launch_kernel!(kernel, y, x, a)
+    kernel(y, x, a; threads = length(y))
+    return nothing
+end
+
 function square_sum(x)
     y = similar(x)
     weighted_scale_call!(y, x, CUDA.ones(length(x)), 1f0)
@@ -90,16 +107,37 @@ end
                                                Duplicated(y, dy), Duplicated(x, dx),
                                                Const(w), Const(2.0))
 
-    # (reverse mode fails like it does with `@cuda`: the tape holds the captured array)
+    for f in (weighted_scale_capture!, weighted_scale_cuda!, weighted_scale_launch_false!)
+        dx = CUDA.ones(32)
+        dy = CUDA.zeros(32)
+        Enzyme.autodiff(Forward, f, Const, Duplicated(y, dy), Duplicated(x, dx), Const(w),
+                        Const(2f0))
+        @test all(dy .≈ 4 .* w .* x)
+        dx = CUDA.zeros(32)
+        dy = CUDA.ones(32)
+        Enzyme.autodiff(Reverse, f, Duplicated(y, dy), Duplicated(x, dx), Const(w),
+                        Const(2f0))
+        @test all(dx .≈ 4 .* w .* x)
+    end
+
+    kernel = @cuda launch=false WeightedScale(w)(y, x, 2f0)
     dx = CUDA.ones(32)
     dy = CUDA.zeros(32)
-    Enzyme.autodiff(Forward, weighted_scale_capture!, Const, Duplicated(y, dy),
+    Enzyme.autodiff(Forward, launch_kernel!, Const, Const(kernel), Duplicated(y, dy),
+                    Duplicated(x, dx), Const(2f0))
+    @test all(dy .≈ 4 .* w .* x)
+    dx = CUDA.zeros(32)
+    dy = CUDA.ones(32)
+    Enzyme.autodiff(Reverse, launch_kernel!, Const(kernel), Duplicated(y, dy),
+                    Duplicated(x, dx), Const(2f0))
+    @test all(dx .≈ 4 .* w .* x)
+
+    # launching a kernel compiled for a call that captures another array
+    dx = CUDA.ones(32)
+    dy = CUDA.zeros(32)
+    Enzyme.autodiff(Forward, weighted_scale_other_callable!, Const, Duplicated(y, dy),
                     Duplicated(x, dx), Const(w), Const(2f0))
     @test all(dy .≈ 4 .* w .* x)
-
-    @test_throws ArgumentError Enzyme.autodiff(Forward, weighted_scale_other_callable!, Const,
-                                               Duplicated(y, dy), Duplicated(x, dx),
-                                               Const(w), Const(2f0))
 
     # device arrays are passed by value, but refer to memory
     dx = CUDA.zeros(32)

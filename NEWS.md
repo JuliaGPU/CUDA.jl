@@ -57,6 +57,10 @@ when kernels print a lot
   fragments with another number of elements than the operation's, which `store_d` and
   `mma` used to truncate.
 
+- `CUDACore.HostKernel` has a third type parameter, so `HostKernel{F,TT}` is no longer a
+  concrete type. Methods that take a `HostKernel{F,TT}` still apply, but ones that use it as
+  the parameter of another type have to write `<:HostKernel{F,TT}`.
+
 *New features*:
 
 - Extra command-line flags for `ptxas` can be passed with `@cuda ptxas_flags=...`, or
@@ -140,6 +144,12 @@ when kernels print a lot
   and `CUDA.code_llvm` and `CUDA.code_ptx` can print to `IO` types defined after loading
   CUDA.jl. When working on the compiler with Revise, call
   `GPUCompiler.unfreeze_compiler!()` for changes to apply to later compilations.
+- A kernel from `@cuda launch=false` keeps the arrays that its function captures alive, and
+  calling it is ordered with other uses of them. It used to read memory that had been freed,
+  or that work on another stream was still writing. `CUDA.kernel_launch(kernel, call)` uses
+  the arrays captured by the function of `call`, also if `kernel` was compiled for another
+  call.
+- Enzyme's reverse mode supports kernels whose function captures arrays that are constant.
 
 *Minor changes*:
 
