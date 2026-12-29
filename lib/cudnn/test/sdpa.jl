@@ -286,6 +286,40 @@ function sdpa_empty_window_test(T; d=64, sq=32, skv=16, h=4, b=2, kvlens=[10, 16
     @test valid_keys(dv) ≈ valid_keys(refdv) rtol=rtol
 end
 
+# strided views of q, k and v give the same results as dense arrays
+function sdpa_view_test(T, f, dims; d=64, h=4, hk=h, s=32, b=2, kw...)
+    q, dO = (cuRAND.randn(T, d, h, s, b) ./ 4 for _ in 1:2)
+    k, v = (cuRAND.randn(T, d, hk, s, b) ./ 4 for _ in 1:2)
+    # `a` as a view of a larger array that is NaN everywhere else
+    function embed(a)
+        parent = CuArray(fill(T(NaN), dims(size(a)...)))
+        return copyto!(f(parent, size(a)...), a)
+    end
+    qv, kv, vv = embed(q), embed(k), embed(v)
+    @test qv isa SubArray
+
+    out, out_view = similar(q), similar(q)
+    stats, stats_view = (CUDACore.zeros(Float32, 1, s, h, b) for _ in 1:2)
+    attention!(out, q, k, v; stats, kw...)
+    @test cuDNN.attention_supported(out_view, qv, kv, vv; stats=stats_view, kw...)
+    attention!(out_view, qv, kv, vv; stats=stats_view, kw...)
+    @test Array(out_view) ≈ Array(out)
+    @test Array(stats_view) ≈ Array(stats)
+    @test Array(attention(qv, k, vv; kw...)) ≈ Array(attention(q, k, v; kw...))
+
+    grads = similar(q), similar(k), similar(v)
+    if !cuDNN.attention_backward_supported(grads..., dO, q, k, v, out, stats; kw...)
+        @test_skip "SDPA backward engine is unsupported on this device"
+        return
+    end
+    @test cuDNN.attention_backward_supported(grads..., dO, qv, kv, vv, out, stats; kw...)
+    attention_backward!(grads..., dO, q, k, v, out, stats; kw...)
+    grads_view = attention_backward(dO, qv, kv, vv, out, stats; kw...)
+    for (a, b) in zip(grads_view, grads)
+        @test Array(a) ≈ Array(b) rtol=1e-2
+    end
+end
+
 if capability(device()) >= v"8.0"
     for T in (Float16, BFloat16)
         sdpatest(T)                                  # default square case
@@ -367,6 +401,47 @@ if capability(device()) >= v"8.0"
         sdpa_packed_test(T; causal=:bottom_right, window=typemax(Int32))
     end
 
+    for (f, dims) in (
+            # one of the Q, K and V slices of a combined projection
+            ((p, d, h, s, b) -> view(p, :, :, 2, :, :)) => (d, h, s, b) -> (d, h, 3, s, b),
+            ((p, d, h, s, b) -> view(p, :, h+1:2h, :, :)) => (d, h, s, b) -> (d, 3h, s, b),
+            # a prefix of a key-value cache
+            ((p, d, h, s, b) -> view(p, :, :, 1:s, :)) => (d, h, s, b) -> (d, h, 2s, b),
+            # part of the head dimension, aligned and not
+            ((p, d, h, s, b) -> view(p, 1:d, :, :, :)) => (d, h, s, b) -> (2d, h, s, b),
+            ((p, d, h, s, b) -> view(p, 4:d+3, :, :, :)) => (d, h, s, b) -> (2d, h, s, b),
+            ((p, d, h, s, b) -> view(p, 1:d, :, :, :)) => (d, h, s, b) -> (d + 1, h, s, b),
+            # layouts that cuDNN cannot address
+            ((p, d, h, s, b) -> view(p, 1:2:2d, :, :, :)) => (d, h, s, b) -> (2d, h, s, b),
+            ((p, d, h, s, b) -> view(p, :, :, s:-1:1, :)) => (d, h, s, b) -> (d, h, s, b))
+        sdpa_view_test(BFloat16, f, dims; hk=2, causal=true)
+    end
+
+    # the slices of a combined projection are read in place
+    let qkv = cuRAND.randn(BFloat16, 64, 4, 3, 32, 2) ./ 4
+        views = ntuple(i -> view(qkv, :, :, i, :, :), 3)
+        arrays = map(copy, views)
+        out = similar(arrays[1])
+        attention!(out, views...)
+        ref = attention(arrays...)
+        @test Array(out) ≈ Array(ref)
+        # (the plans' workspaces may differ, but not by the size of a copy)
+        @test (CUDACore.@allocated attention!(out, views...)) <
+              (CUDACore.@allocated attention!(out, arrays...)) + sizeof(out)
+    end
+
+    # contiguous but misaligned arrays, padded and packed
+    let q = cuRAND.randn(Float16, 64, 4, 32, 2) ./ 4
+        x = CuArray{Float16}(undef, length(q) + 1)
+        qoff = copyto!(reshape(view(x, 2:length(x)), size(q)), q)
+        @test Array(attention(qoff, qoff, qoff)) ≈ Array(attention(q, q, q))
+
+        cu = CuArray(Int32[0, 32, 64])
+        kw = (; cu_seq_len_q=cu, cu_seq_len_kv=cu, max_seq_len_q=32, max_seq_len_kv=32)
+        p, poff = reshape(q, 64, 4, 64), reshape(qoff, 64, 4, 64)
+        @test Array(attention(poff, poff, poff; kw...)) ≈ Array(attention(p, p, p; kw...))
+    end
+
     # long enough for the default plan's dQ to vary between runs
     let q = cuRAND.randn(Float16, 64, 4, 512, 2) ./ 4
         dO = cuRAND.randn(Float16, size(q)) ./ 4
@@ -415,8 +490,11 @@ if capability(device()) >= v"8.0"
     end
 
     let q = CuArray(Float16.(randn(Float32, 64, 4, 64, 2)))
-        qview = view(q, :, :, 1:32, :)  # non-contiguous: dense strides would be wrong
-        @test_throws MethodError attention(qview, qview, qview)
+        qpacked = view(q, :, 1:2, :, 1) # packed tokens must be contiguous
+        cu = CuArray(Int32[0, 64])
+        @test_throws MethodError attention(qpacked, qpacked, qpacked; cu_seq_len_q=cu,
+                                           cu_seq_len_kv=cu, max_seq_len_q=64,
+                                           max_seq_len_kv=64)
         qhost = Array(q)                # host memory must not reach cuDNN as a device pointer
         @test_throws MethodError attention(qhost, qhost, qhost)
         qf32 = Float32.(q)              # unsupported by the fused engine

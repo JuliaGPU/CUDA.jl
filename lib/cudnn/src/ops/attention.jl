@@ -1,3 +1,11 @@
+# Whether the fused engines can read an operand in place. cuDNN 9.29 builds plans for other
+# layouts too, but they fault on heads that aren't aligned to 16 bytes, and forward ignores
+# a head stride other than 1.
+function attention_layout(a)
+    describable(a) && stride(a, 1) == 1 && pointer_alignment(a) >= 16 || return false
+    return all(s -> s * sizeof(eltype(a)) % 16 == 0, view_strides(a)[2:end])
+end
+
 # where the sequences are: a padded batch, optionally masked by per-element lengths,
 # or packed back to back along the token dimension
 struct PaddedSequences{Q<:Union{Nothing,DenseCuArray{Int32,4}},
@@ -234,10 +242,10 @@ function build_attention_backward_graph(seqs, (d, h, hk, sq, skv, b), dq, dk, dv
     T = eltype(q)
     g = Graph(io_dtype=T, intermediate_dtype=Float32, compute_dtype=Float32)
     offq, offkv = ragged_offsets!(g, seqs, b)
-    # canonical (d, h, s, b) buffers bind through transposed strides for free;
+    # (d, h, s, b) buffers bind through transposed strides for free;
     # packed ones are located per sequence by the ragged offsets
     io(name, a, s, nh, offset; output=false) = offset === nothing ?
-        tensor!(g; dims=(d, s, nh, b), strides=(1, d * nh, d, d * nh * s), dtype=T,
+        tensor!(g; dims=(d, s, nh, b), strides=view_strides(a)[[1, 3, 2, 4]], dtype=T,
                 output, name) :
         tensor!(g; dims=(d, s, nh, b), strides=(1, d * nh, d, d * nh), dtype=T, name,
                 output, alignment=pointer_alignment(a), ragged_offset=offset)
@@ -315,8 +323,8 @@ function bind_backward_workspaces!(bindings, g, seqs, (d, h, hk, sq, skv, b), q,
     return
 end
 
-function run_attention!(seqs, out::DenseCuArray{T}, q::DenseCuArray{T},
-                        k::DenseCuArray{T}, v::DenseCuArray{T};
+function run_attention!(seqs, out::DenseCuArray{T}, q::StridedCuArray{T},
+                        k::StridedCuArray{T}, v::StridedCuArray{T};
                         scale::Real=1/sqrt(size(q, 1)),
                         causal::Union{Bool,Symbol}=false,
                         window::Union{Nothing,Integer}=nothing,
@@ -330,6 +338,7 @@ function run_attention!(seqs, out::DenseCuArray{T}, q::DenseCuArray{T},
     mask = diagonal_mask(causal, window, right_bound)
     isempty(out) && return out
     check_head_dim(size(q, 1))
+    q, k, v = map(a -> cudnn_input(a, attention_layout), (q, k, v))
     g, dims = attention_plan(seqs, out, q, k, v, stats, mask;
                              deterministic, math_mode, max_workspace)
 
@@ -349,8 +358,8 @@ end
 
 function run_attention_backward!(seqs, dq::DenseCuArray{T}, dk::DenseCuArray{T},
                                  dv::DenseCuArray{T}, dO::DenseCuArray{T},
-                                 q::DenseCuArray{T}, k::DenseCuArray{T},
-                                 v::DenseCuArray{T}, o::DenseCuArray{T},
+                                 q::StridedCuArray{T}, k::StridedCuArray{T},
+                                 v::StridedCuArray{T}, o::DenseCuArray{T},
                                  stats::DenseCuArray{Float32,4};
                                  scale::Real=1/sqrt(size(q, 1)),
                                  causal::Union{Bool,Symbol}=false,
@@ -364,6 +373,7 @@ function run_attention_backward!(seqs, dq::DenseCuArray{T}, dk::DenseCuArray{T},
     mask = diagonal_mask(causal, window, right_bound)
     isempty(dq) && isempty(dk) && isempty(dv) && return dq, dk, dv
     check_head_dim(size(q, 1))
+    q, k, v = map(a -> cudnn_input(a, attention_layout), (q, k, v))
     g, dims = attention_backward_plan(seqs, dq, dk, dv, dO, q, k, v, o, stats, mask;
                                       deterministic, math_mode, max_workspace)
 
@@ -389,6 +399,9 @@ function run_attention_backward!(seqs, dq::DenseCuArray{T}, dk::DenseCuArray{T},
     return dq, dk, dv
 end
 
+# what `cudnn_input` would pass to the plan, without the contents
+attention_stand_in(a) = attention_layout(a) ? a : similar(a)
+
 function plan_supported(plan)
     try
         plan()
@@ -399,8 +412,8 @@ function plan_supported(plan)
     end
 end
 
-function attention_plan_supported(seqs, out::DenseCuArray{T}, q::DenseCuArray{T},
-                                  k::DenseCuArray{T}, v::DenseCuArray{T};
+function attention_plan_supported(seqs, out::DenseCuArray{T}, q::StridedCuArray{T},
+                                  k::StridedCuArray{T}, v::StridedCuArray{T};
                                   causal::Union{Bool,Symbol}=false,
                                   window::Union{Nothing,Integer}=nothing,
                                   right_bound::Union{Nothing,Integer}=nothing,
@@ -411,6 +424,7 @@ function attention_plan_supported(seqs, out::DenseCuArray{T}, q::DenseCuArray{T}
     mask = diagonal_mask(causal, window, right_bound)
     attention_args_supported(T, size(q, 1)) || return false
     isempty(out) && return true
+    q, k, v = map(attention_stand_in, (q, k, v))
     plan_supported() do
         attention_plan(seqs, out, q, k, v, stats, mask;
                        deterministic, math_mode, max_workspace)
@@ -419,8 +433,8 @@ end
 
 function attention_backward_plan_supported(seqs, dq::DenseCuArray{T}, dk::DenseCuArray{T},
                                            dv::DenseCuArray{T}, dO::DenseCuArray{T},
-                                           q::DenseCuArray{T}, k::DenseCuArray{T},
-                                           v::DenseCuArray{T}, o::DenseCuArray{T},
+                                           q::StridedCuArray{T}, k::StridedCuArray{T},
+                                           v::StridedCuArray{T}, o::DenseCuArray{T},
                                            stats::DenseCuArray{Float32,4};
                                            causal::Union{Bool,Symbol}=false,
                                            window::Union{Nothing,Integer}=nothing,
@@ -431,6 +445,7 @@ function attention_backward_plan_supported(seqs, dq::DenseCuArray{T}, dk::DenseC
     mask = diagonal_mask(causal, window, right_bound)
     attention_args_supported(T, size(q, 1)) || return false
     isempty(dq) && isempty(dk) && isempty(dv) && return true
+    q, k, v = map(attention_stand_in, (q, k, v))
     plan_supported() do
         attention_backward_plan(seqs, dq, dk, dv, dO, q, k, v, o, stats, mask;
                                 deterministic, math_mode, max_workspace)
@@ -448,8 +463,8 @@ packed_sequences(; cu_seq_len_q::DenseCuArray{Int32,1},
     PackedSequences(cu_seq_len_q, cu_seq_len_kv, Int(max_seq_len_q),
                     Int(max_seq_len_kv)), kwargs
 
-function attention!(out::DenseCuArray{T,4}, q::DenseCuArray{T,4}, k::DenseCuArray{T,4},
-                    v::DenseCuArray{T,4}; kwargs...) where {T}
+function attention!(out::DenseCuArray{T,4}, q::StridedCuArray{T,4},
+                    k::StridedCuArray{T,4}, v::StridedCuArray{T,4}; kwargs...) where {T}
     seqs, kwargs = padded_sequences(; kwargs...)
     run_attention!(seqs, out, q, k, v; kwargs...)
 end
@@ -462,8 +477,8 @@ end
 
 function attention_backward!(dq::DenseCuArray{T,4}, dk::DenseCuArray{T,4},
                              dv::DenseCuArray{T,4}, dO::DenseCuArray{T,4},
-                             q::DenseCuArray{T,4}, k::DenseCuArray{T,4},
-                             v::DenseCuArray{T,4}, o::DenseCuArray{T,4},
+                             q::StridedCuArray{T,4}, k::StridedCuArray{T,4},
+                             v::StridedCuArray{T,4}, o::DenseCuArray{T,4},
                              stats::DenseCuArray{Float32,4}; kwargs...) where {T}
     seqs, kwargs = padded_sequences(; kwargs...)
     run_attention_backward!(seqs, dq, dk, dv, dO, q, k, v, o, stats; kwargs...)
@@ -478,8 +493,8 @@ function attention_backward!(dq::DenseCuArray{T,3}, dk::DenseCuArray{T,3},
     run_attention_backward!(seqs, dq, dk, dv, dO, q, k, v, o, stats; kwargs...)
 end
 
-function attention_supported(out::DenseCuArray{T,4}, q::DenseCuArray{T,4},
-                             k::DenseCuArray{T,4}, v::DenseCuArray{T,4};
+function attention_supported(out::DenseCuArray{T,4}, q::StridedCuArray{T,4},
+                             k::StridedCuArray{T,4}, v::StridedCuArray{T,4};
                              kwargs...) where {T}
     seqs, kwargs = padded_sequences(; kwargs...)
     attention_plan_supported(seqs, out, q, k, v; kwargs...)
@@ -494,8 +509,8 @@ end
 
 function attention_backward_supported(dq::DenseCuArray{T,4}, dk::DenseCuArray{T,4},
                                       dv::DenseCuArray{T,4}, dO::DenseCuArray{T,4},
-                                      q::DenseCuArray{T,4}, k::DenseCuArray{T,4},
-                                      v::DenseCuArray{T,4}, o::DenseCuArray{T,4},
+                                      q::StridedCuArray{T,4}, k::StridedCuArray{T,4},
+                                      v::StridedCuArray{T,4}, o::DenseCuArray{T,4},
                                       stats::DenseCuArray{Float32,4}; kwargs...) where {T}
     seqs, kwargs = padded_sequences(; kwargs...)
     attention_backward_plan_supported(seqs, dq, dk, dv, dO, q, k, v, o, stats; kwargs...)
@@ -510,16 +525,16 @@ function attention_backward_supported(dq::DenseCuArray{T,3}, dk::DenseCuArray{T,
     attention_backward_plan_supported(seqs, dq, dk, dv, dO, q, k, v, o, stats; kwargs...)
 end
 
-function attention_backward(dO::DenseCuArray{T,N}, q::DenseCuArray{T,N},
-                            k::DenseCuArray{T,N}, v::DenseCuArray{T,N},
+function attention_backward(dO::DenseCuArray{T,N}, q::StridedCuArray{T,N},
+                            k::StridedCuArray{T,N}, v::StridedCuArray{T,N},
                             o::DenseCuArray{T,N}, stats::DenseCuArray{Float32,4};
                             kwargs...) where {T,N}
     dq, dk, dv = similar(q), similar(k), similar(v)
     attention_backward!(dq, dk, dv, dO, q, k, v, o, stats; kwargs...)
 end
 
-function attention(q::DenseCuArray{T,N}, k::DenseCuArray{T,N}, v::DenseCuArray{T,N};
-                   kwargs...) where {T,N}
+function attention(q::StridedCuArray{T,N}, k::StridedCuArray{T,N},
+                   v::StridedCuArray{T,N}; kwargs...) where {T,N}
     out = similar(q)
     attention!(out, q, k, v; kwargs...)
 end
@@ -536,8 +551,12 @@ Execute fused scaled dot-product attention with tensors shaped
 `(head_dim, heads, sequence_length, batch_size)`, except `stats`, which is
 shaped `(1, sequence_length, heads, batch_size)`.
 
-Supported inputs are `Float16` and `BFloat16` `DenseCuArray`s. `scale` defaults to
-`1 / sqrt(head_dim)`. Forward can write the Float32 `stats` tensor needed by backward.
+Supported element types are `Float16` and `BFloat16`. `q`, `k` and `v` can be strided views,
+such as the slices of a combined projection; the other arrays must be `DenseCuArray`s.
+cuDNN reads them in place if the head dimension is contiguous, every head starts at a
+multiple of 16 bytes and no stride is negative, and from a copy otherwise.
+`scale` defaults to `1 / sqrt(head_dim)`. Forward can write the Float32 `stats` tensor
+needed by backward.
 Dense padding masks are enabled by passing Int32 `seq_len_q` and `seq_len_kv` tensors
 shaped `(1, 1, 1, batch_size)`; padded backward gradients are defined inside the valid
 region only. `dropout_p` must be zero and `bias` must be `nothing`.
@@ -560,9 +579,9 @@ causality, `window` alone admits all later keys; `window=w, right_bound=w-1` giv
 `seq_len_kv` when queries outnumber keys. Outputs for queries with no visible key are
 undefined.
 
-Packed variable-length sequences use `(head_dim, heads, tokens)` arrays instead, holding
-the sequences back to back, with the required keywords `cu_seq_len_q`, `cu_seq_len_kv`,
-`max_seq_len_q` and `max_seq_len_kv`. The first two are Int32 vectors of `batch_size + 1`
+Packed variable-length sequences use dense `(head_dim, heads, tokens)` arrays instead,
+holding the sequences back to back, with the required keywords `cu_seq_len_q`,
+`cu_seq_len_kv`, `max_seq_len_q` and `max_seq_len_kv`. The first two are Int32 vectors of `batch_size + 1`
 nondecreasing token offsets starting at 0: sequence `b` holds tokens
 `cu_seq_len_q[b]+1:cu_seq_len_q[b+1]`. The other two bound the sequence lengths, and
 `stats` is padded to `(1, max_seq_len_q, heads, batch_size)`. The offsets stay on the
