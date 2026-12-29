@@ -44,6 +44,7 @@ cuSPARSE = "b26da814-b3bc-49ef-b0ee-c816305aa060"
 cuStateVec = "92f7fd98-d22e-4c0d-85a8-6ade11b672fb"
 cuTENSOR = "011b41b2-24ef-40a8-b3eb-fa098493e9e1"
 cuTensorNet = "448d79b3-4b49-4e06-a5ea-00c62c0dc3db"
+libmathdx_jll = "c538c600-5bb5-530a-ba4d-db3ca88f497d"
 
 [sources]
 CUDA = {path = ".."}
@@ -72,3 +73,4 @@ ParallelTestRunner = "2.10"
 SIMD = "3"
 StyledStrings = "1"
 UnsafeAtomics = "0.3, 0.4"
+libmathdx_jll = "0.5"
