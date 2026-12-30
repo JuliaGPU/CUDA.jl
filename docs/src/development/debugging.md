@@ -77,11 +77,12 @@ ERROR: KernelException: exception thrown during kernel execution on thread (2, 1
 Setting the debug level does not only enrich stack traces, it also changes the debug info
 emitted in the CUDA module. On debug level 1, which is the default setting if unspecified,
 CUDA.jl emits line number information corresponding to `nvcc -lineinfo`. This information
-does not hurt performance, and is used by a variety of tools to improve the debugging
-experience.
+does not hurt performance, and is used by a variety of tools, such as Nsight Compute, to
+relate instructions to source code.
 
-To emit actual debug info as `nvcc -G` does, compile the kernel at debug level 2, by passing
-`debug_level=2` to `@cuda` or by starting Julia with the flag `-g2`. Support for emitting PTX-compatible debug info is a recent addition
+To emit the debug info that `cuda-gdb` needs, as `nvcc -G` does, compile the kernel at debug
+level 2, by passing `debug_level=2` to `@cuda` or by starting Julia with the flag `-g2`. This
+disables optimizations, so expect the kernel to run a lot slower. Support for emitting PTX-compatible debug info is a recent addition
 to the NVPTX LLVM back-end, so it's possible this information is incorrect or otherwise
 affects compilation.
 
@@ -90,6 +91,8 @@ affects compilation.
     Due to bugs in `ptxas`, you need CUDA 11.5 or higher for debug info support.
 
 To disable all debug info emission, use `debug_level=0` or start Julia with the flag `-g0`.
+On Julia 1.10, `@cuda debug_level` can't bring back source locations, and thus line numbers and
+stack traces, in a session that was started with `-g0`.
 
 
 ## `compute-sanitizer`

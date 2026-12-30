@@ -73,13 +73,15 @@ end
 if :nvvm in codegens
     # LTO-IR from libNVVM, compiled from a Julia function
     cube(x::Float32) = x * x * x
-    const cube_ltoir = let
+    function compile_cube(; debug_level)
         (; GPUCompiler) = CUDACore
-        config = CUDACore.compiler_config(device(); kernel=false, name="cube", codegen=:nvvm)
+        config = CUDACore.compiler_config(device(); kernel=false, name="cube", codegen=:nvvm,
+                                          debug_level)
         job = GPUCompiler.CompilerJob(GPUCompiler.methodinstance(typeof(cube), Tuple{Float32}),
                                       config)
         GPUCompiler.compile((obj, meta) -> obj, :obj, job)
     end
+    const cube_ltoir = compile_cube(; debug_level=1)
     struct LTOLibrary <: CUDA.DeviceLibrary end
     CUDA.device_code(::LTOLibrary, arch) = CUDA.DeviceCode(:ltoir, cube_ltoir)
 
@@ -101,6 +103,22 @@ if :nvvm in codegens
                                                codegen))
             @test occursin(r"\bCALL\b.*\bcube\b", sass) == (codegen === :nvptx)
         end
+    end
+
+    # a library with full debug info shouldn't disable optimizations for the kernel
+    const cube_debug_ltoir = compile_cube(; debug_level=2)
+    struct DebugLTOLibrary <: CUDA.DeviceLibrary end
+    CUDA.device_code(::DebugLTOLibrary, arch) = CUDA.DeviceCode(:ltoir, cube_debug_ltoir)
+
+    can_use_cupti() && @testset "LTO-IR with debug info" begin
+        kernel(y, x) = (y[] = CUDA.@devicecall LTOLibrary().cube(x::Float32)::Float32; nothing)
+        debug_kernel(y, x) =
+            (y[] = CUDA.@devicecall DebugLTOLibrary().cube(x::Float32)::Float32; nothing)
+        instructions(f; debug_level) =
+            count(r"^\s*[^/\s].*;"m, sprint(io -> CUDA.code_sass(io, f,
+                Tuple{CuDeviceArray{Float32,0,AS.Global},Float32}; codegen=:nvvm, debug_level)))
+        @test instructions(debug_kernel; debug_level=1) == instructions(kernel; debug_level=1)
+        @test instructions(debug_kernel; debug_level=2) > instructions(kernel; debug_level=1)
     end
 
     # libraries in different formats, called from code that can throw

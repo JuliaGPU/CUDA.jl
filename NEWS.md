@@ -15,7 +15,7 @@ are listed as subsections of the minor release they belong to.
 
 ## v6.7 (unreleased)
 
-Requires GPUArrays 12.5, GPUCompiler 2.33 and GPUToolbox 3.10.
+Requires GPUArrays 12.5, GPUCompiler 2.34 and GPUToolbox 3.10.
 
 Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
 returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
