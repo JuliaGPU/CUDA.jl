@@ -421,8 +421,8 @@ function shfl_down(cg::coalesced_group, elem, delta)
     end
 
     lane = CUDACore.fns(cg.mask, laneid() - 1i32, delta + 1i32) + 1i32
-    @boundscheck lane > 0 || throw(BoundsError(cg, laneid()+delta))
-    if lane > 32
+    if lane == 0
+        # past the end of the group, threads get their own value
         lane = laneid()
     end
 
@@ -435,8 +435,8 @@ function shfl_up(cg::coalesced_group, elem, delta)
     end
 
     lane = CUDACore.fns(cg.mask, laneid() - 1i32, -(delta + 1i32)) + 1i32
-    @boundscheck lane > 0 || throw(BoundsError(cg, laneid()-delta))
-    if lane > 32
+    if lane == 0
+        # past the end of the group, threads get their own value
         lane = laneid()
     end
 

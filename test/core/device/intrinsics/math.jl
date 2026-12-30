@@ -1043,6 +1043,12 @@ using SpecialFunctions
                   Int32[iszero(v) ? 0 : trailing_zeros(v) + 1 for v in x]
             @test gpu_map(CUDACore.popc, Int32, x) == Int32.(count_ones.(x))
         end
+
+        # the compiler shouldn't assume that there is a bit to find
+        found(mask, offset) = CUDACore.fns(mask, 0, offset) >= 0
+        mask, offset = fill(0b1010 % UInt32, 3), Int32[1, 2, 3]
+        @test gpu_map((x, n) -> CUDACore.fns(x, 0, n), Int32, mask, offset) == [1, 3, -1]
+        @test gpu_map(found, Bool, mask, offset) == [true, true, false]
     end
 
     @testset "nearbyint/nextafter" begin
