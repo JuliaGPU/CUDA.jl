@@ -721,12 +721,16 @@ function link_libraries(@nospecialize(job::CompilerJob), asm, needs_cudadevrt::B
     # PTX, leaving calls to the other libraries unresolved. we assemble that PTX like any
     # other, because nvJitLink compiles code with debug info as with `-G`.
     #
-    # NOTE: functions in the LTO-IR that only code from the other libraries calls are
-    #       removed, so that the final link fails.
+    # libraries can define a lot of data that the kernel doesn't use, e.g. megabytes of
+    # template constants for MathDx, which is only removed on request.
+    #
+    # NOTE: functions and variables in the LTO-IR that only code from the other libraries
+    #       uses are removed, so that the final link fails.
     if asm isa Vector{UInt8}
         lto_inputs = [DeviceCode(:ltoir, asm) => "kernel";
                       filter(code -> first(code).format === :ltoir, codes)]
-        asm = String(nvjitlink([options; lto_options; "-ptx"], lto_inputs; output=:ptx))
+        asm = String(nvjitlink([options; lto_options; "-optimize-unused-variables"; "-ptx"],
+                               lto_inputs; output=:ptx))
         if job.config.debug_level < 2
             # (see `mcgen`)
             asm = replace(asm, r"(\.target .+), debug" => s"\1")
