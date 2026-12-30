@@ -203,7 +203,7 @@ end
 """
     block_rank(gg::grid_group)
 
-Rank of the calling block within [0, num_blocks)
+Rank of the calling block along the interval `[1, num_blocks()]`.
 """
 block_rank(gg::grid_group) = vec3_to_linear(Int64, blockIdx(), gridDim())
 
@@ -255,7 +255,7 @@ struct coalesced_group <: thread_group
     metaGroupSize::UInt16
     metaGroupRank::UInt16
 
-    coalesced_group(mask::UInt32) = new(mask, CUDACore.popc(mask), 0, 1)
+    coalesced_group(mask::UInt32) = new(mask, CUDACore.popc(mask), 1, 1)
 end
 
 """

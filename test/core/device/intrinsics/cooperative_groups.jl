@@ -253,6 +253,18 @@ end
     end
 end
 
+@testset "meta group" begin
+    function kernel(d)
+        warp = CG.coalesced_threads()
+        d[1] = CG.meta_group_rank(warp)
+        d[2] = CG.meta_group_size(warp)
+        return
+    end
+    d = CUDA.zeros(Int, 2)
+    @cuda kernel(d)
+    @test Array(d) == [1, 1]
+end
+
 @testset "warp-aggregated atomic increment" begin
     # from https://developer.nvidia.com/blog/cooperative-groups/
     @inline function atomic_agg_inc!(ptr)
