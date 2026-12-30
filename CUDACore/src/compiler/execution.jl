@@ -72,10 +72,17 @@ kernel_compile(::LLVMBackend, f::F, tt::TT=Tuple{}; kwargs...) where {F,TT} =
 """
     KernelCall
 
-An description of a kernel call. It contains a backend-specific converted
-function and arguments, together with the source objects that own them. Cache
-compiled kernels rather than calls, because a call pins its host arguments and
-is tied to the device, context, and task that were current when it was created.
+A description of a kernel call, for launching a kernel right after inspecting it, e.g., to
+determine how many threads to use. It contains a backend-specific converted function and
+arguments, together with the source objects that own them.
+
+Don't keep calls to launch them later, or again: the converted arguments point to the memory
+that arrays had when the call was created, and resizing or freeing an array before the launch
+makes the kernel access memory that may belong to another array by then. A call is also tied to
+the device, context, and task that were current when it was created, and keeps its host arguments
+alive. Instead, keep the kernel, which you can also get from `@cuda launch=false`, and call it
+with the host arguments. That converts them for each launch.
+
 The calls that `@cuda` creates for launching a kernel only live for the duration of
 the launch, so hooks that convert or compile them must not retain them (or the
 `KernelAdaptor` used for converting them).

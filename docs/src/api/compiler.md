@@ -30,6 +30,8 @@ memory
 
 Launch a compiled call with `kernel_launch(kernel, call; launch_kwargs...)`. Arguments
 can be rebound immutably with `rebind(call, value, index)` before launching.
+A call is only meant to be launched right away. To launch a kernel later or repeatedly, use
+`@cuda launch=false` and call the resulting kernel with the arguments.
 
 The PTX compilation target is identified by an `SMVersion`, constructed via the
 `sm"..."` string macro:
