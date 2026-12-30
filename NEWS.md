@@ -151,8 +151,9 @@ when kernels print a lot
   call.
 - Enzyme's reverse mode supports kernels whose function captures arrays that are constant.
 
-- `CG.shfl` throws a `BoundsError` for ranks outside of the group: 0 used to be accepted as
-  the first thread, and ranks past the end of a full warp wrapped around.
+- `CG.wait` uses one barrier instead of two. `CG.shfl` checks that the rank is in the
+  group, unless called with `@inbounds`: 0 used to be accepted as the first thread, and ranks
+  past the end of a full warp wrapped around.
 
 *Minor changes*:
 

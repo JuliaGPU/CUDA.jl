@@ -493,10 +493,7 @@ const memcpy_group = Union{thread_block, coalesced_group}
 Make all threads in this group wait for all previously submitted [`memcpy_async`](@ref)
 operations to complete.
 """
-function wait(group::memcpy_group)
-    wait_prior(group, 0)
-    sync(group)
-end
+@inline wait(group::memcpy_group) = wait_prior(group, 0)
 
 """
     wait_prior(group, stage)

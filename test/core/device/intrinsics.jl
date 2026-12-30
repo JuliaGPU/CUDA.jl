@@ -178,6 +178,12 @@ end
             return
         end
 
+        # waiting involves a single barrier
+        wait_ptx = sprint() do io
+            CUDA.code_ptx(io, () -> CG.wait(CG.this_thread_block()), Tuple{}; arch=sm"80", kernel=true)
+        end
+        @test count(r"\bbar(rier)?\.(cta\.)?sync", wait_ptx) == 1
+
         function invalid_memcpy_alignment_kernel(dst, src)
             CG.memcpy_async(CG.this_thread_block(), dst, src, 4)
             return
