@@ -15,20 +15,42 @@
 #
 # `Reclaimable` unifies both. Register instances via `register_reclaimable!`.
 
+@public Reclaimable, purge!, drop!, register_reclaimable!
+
+"""
+    CUDA.Reclaimable
+
+A cache of GPU resources that can be released when memory runs out. Subtypes implement
+[`CUDA.purge!`](@ref CUDACore.purge!), [`CUDA.drop!`](@ref CUDACore.drop!) or both, and are
+registered using [`CUDA.register_reclaimable!`](@ref CUDACore.register_reclaimable!).
+"""
 abstract type Reclaimable end
 
 """
-    CUDACore.drop!(r::Reclaimable)
+    CUDA.drop!(cache::Reclaimable)
 
-Release references to live state so the associated GC-managed wrappers
-become collectible (and their finalizers can run). Default: do nothing.
+Remove references to resources in `cache` that the current task is still holding on to, but
+that can be created again, e.g., from its task-local storage. They are released once the
+garbage collector finds that nothing else uses them. By default, this does nothing.
+
+This is called before collecting garbage by `CUDA.reclaim`, and as a last resort when
+an allocation runs out of memory. Methods should only remove references, and not call into
+CUDA.
 """
 drop!(::Reclaimable) = nothing
 
 """
-    CUDACore.purge!(r::Reclaimable)
+    CUDA.purge!(cache::Reclaimable)
 
-Destroy idle cached resources owned by `r`. Default: do nothing.
+Release the resources in `cache` that aren't in use, on all devices. Resources are also in use
+when work that was submitted to the GPU still needs them, or a graph that was captured. By
+default, this does nothing.
+
+This is called when an allocation runs out of memory, and by `CUDA.reclaim`. That can
+happen on any task, while other tasks are using the cache, but not while a graph is being
+captured. Methods should restore the active context if they change it, and not allocate GPU
+memory or capture graphs. If a method throws an error, it is logged, and other
+caches are still purged.
 """
 purge!(::Reclaimable) = nothing
 
@@ -41,11 +63,14 @@ const reclaimables = RegisteredReclaimable[]
 const reclaimables_lock = ReentrantLock()
 
 """
-    CUDACore.register_reclaimable!(r::Reclaimable)
+    CUDA.register_reclaimable!(cache::Reclaimable) -> cache
 
-Register `r` so `reclaim` invokes its `drop!` and `purge!` methods.
-Idempotent; returns `r`. Call from the owning package's `__init__`
-(registry mutations performed during precompile don't survive to load).
+Call [`CUDA.drop!`](@ref CUDACore.drop!) and [`CUDA.purge!`](@ref CUDACore.purge!) on
+`cache` when memory runs out. Registering the same cache again has no effect. The cache is
+kept alive until the process exits.
+
+Packages should call this from their `__init__` function, as registrations are not saved when
+precompiling.
 """
 function register_reclaimable!(r::Reclaimable)
     @lock reclaimables_lock begin

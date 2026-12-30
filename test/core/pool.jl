@@ -56,6 +56,32 @@ end
     end
 end
 
+# a cache as packages can define, with idle resources, and one that a task holds on to
+struct TestCache <: CUDA.Reclaimable
+    idle::Vector{CuVector{UInt8}}
+end
+function CUDA.purge!(cache::TestCache)
+    foreach(CUDA.unsafe_free!, splice!(cache.idle, eachindex(cache.idle)))
+end
+CUDA.drop!(cache::TestCache) = (delete!(task_local_storage(), :CUDA_test_cache); nothing)
+
+@testset "caches registered by packages" begin
+    cache = TestCache([])
+    @test CUDA.register_reclaimable!(cache) === cache
+
+    idle = CUDA.zeros(UInt8, 1024)
+    push!(cache.idle, idle)
+    task_local_storage(:CUDA_test_cache, CUDA.zeros(UInt8, 1024))
+
+    # only the most aggressive level drops what tasks hold on to
+    CUDA.reclaim(CUDA.RECLAIM_PURGE)
+    @test isempty(cache.idle)
+    @test idle.data.freed
+    @test haskey(task_local_storage(), :CUDA_test_cache)
+    CUDA.reclaim()
+    @test !haskey(task_local_storage(), :CUDA_test_cache)
+end
+
 # CUPTI crashes in `cuMemFreeAsync` when tracing memory activity while not using the
 # stream-ordered allocator
 can_use_cupti() && CUDACore.stream_ordered(device()) &&

@@ -103,6 +103,9 @@ when kernels print a lot
   always return `Vᴴ`, where the allocating `gesvdj!`, `gesvdp!`, `gesvdr!` and
   `gesvdjBatched!` return `V`. `geev!(A, W, VL, VR)` can return complex eigenvectors for a
   real matrix. The new `syevj!` wraps the Jacobi eigenvalue solver.
+- Packages can register caches of GPU resources, to be emptied when an allocation runs out of
+  memory or when calling `CUDA.reclaim()`: `CUDA.Reclaimable`, `CUDA.register_reclaimable!`,
+  `CUDA.purge!` and `CUDA.drop!` are now documented public API.
 - `randexp` in kernels is faster: 30% lower kernel time in a benchmark on an RTX 5080.
 - `CuArray{T}(x)` and `convert(CuArray{T}, x)` of a `CuArray` (or a view, transpose,
   `Symmetric`, `Hermitian` or triangular wrapper of one) with another element type

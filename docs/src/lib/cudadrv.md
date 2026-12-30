@@ -324,6 +324,15 @@ unsafe_wrap(::Type{CuGraph}, ::CUgraph)
 resource_finalizer
 ```
 
+## Caches that are emptied when memory runs out
+
+```@docs
+Reclaimable
+register_reclaimable!
+purge!
+drop!
+```
+
 ## Single allocations from the memory pool
 
 ```@docs
