@@ -3,6 +3,9 @@
 # special intrinsics for writing version-dependent code
 include("intrinsics/version.jl")
 
+# calls to NVVM intrinsics and inline PTX
+include("intrinsics/calls.jl")
+
 # extensions to the C language
 include("intrinsics/shared_memory.jl")
 include("intrinsics/indexing.jl")
