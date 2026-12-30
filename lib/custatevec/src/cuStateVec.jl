@@ -29,6 +29,9 @@ functional() = _initialized[]
 
 const cudaDataType_t = cudaDataType
 
+# set by `__init__`, and undefined if cuStateVec is not available
+global libcustatevec::String
+
 # core library
 include("libcustatevec.jl")
 

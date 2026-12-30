@@ -41,6 +41,9 @@ Whether cuSPARSE was loaded and initialized successfully.
 """
 functional() = _initialized[]
 
+# set by `__init__`, and undefined if cuSPARSE is not available
+global libcusparse::String
+
 # core library
 include("libcusparse.jl")
 include("libcusparse_deprecated.jl")

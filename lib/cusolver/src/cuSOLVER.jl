@@ -51,6 +51,10 @@ function has_cusolvermg(show_reason::Bool=false)
 end
 
 
+# set by `__init__`, and undefined if cuSOLVER is not available
+global libcusolver::String
+global libcusolverMg::String
+
 # core library
 include("libcusolver.jl")
 include("libcusolverMg.jl")

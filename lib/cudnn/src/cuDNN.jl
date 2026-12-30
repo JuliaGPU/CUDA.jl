@@ -38,6 +38,9 @@ end
 # cuDNN 9.11 dropped Maxwell, Pascal, and Volta support.
 supports(dev::CuDevice) = version() < v"9.11" || capability(dev) >= v"7.5"
 
+# set by `__init__`, and undefined if cuDNN is not available
+global libcudnn::String
+
 # core library
 include("libcudnn.jl")
 

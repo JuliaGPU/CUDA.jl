@@ -26,6 +26,9 @@ Whether cuFFT was loaded and initialized successfully.
 """
 functional() = _initialized[]
 
+# set by `__init__`, and undefined if cuFFT is not available
+global libcufft::String
+
 # core library
 include("libcufft.jl")
 
