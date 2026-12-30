@@ -444,14 +444,6 @@ synchronize()
 #
 # ```
 # ERROR: KernelException: BoundsError during kernel execution on thread (1, 1, 1) in block (5, 1, 1) of device NVIDIA GeForce RTX 5080: Out-of-bounds array access
-# Stacktrace not available, launch the kernel with `@cuda debug_level=2` or run Julia with -g2 for more details.
-# ```
-
-# As the error message mentions, a higher level of debug information will result in a more
-# detailed report. Let's run the same code with with `-g2`:
-#
-# ```
-# ERROR: KernelException: BoundsError during kernel execution on thread (1, 1, 1) in block (5, 1, 1) of device NVIDIA GeForce RTX 5080: Out-of-bounds array access
 # Stacktrace:
 #  [1] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:49
 #  [2] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:51

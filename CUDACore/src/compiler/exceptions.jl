@@ -8,8 +8,7 @@
 An exception thrown during kernel execution on device `dev`, by the thread with index
 `thread` in the block with index `block`. If the kernel was compiled at debug level 1 or
 higher (see the `debug_level` option of `@cuda`, and Julia's `-g` option), `site`
-describes what was thrown: the exception's name, the reason, and at debug level 2 a
-backtrace.
+describes what was thrown: the exception's name, the reason, and a backtrace.
 """
 struct KernelException <: Exception
     dev::CuDevice
@@ -23,16 +22,12 @@ function Base.showerror(io::IO, err::KernelException)
     print(io, "KernelException: ", site === nothing ? "exception thrown" : site.name,
           " during kernel execution on thread ", err.thread, " in block ", err.block,
           " of device ", name(err.dev))
-    site === nothing && return
-    isempty(site.reason) || print(io, ": ", site.reason)
-    if isempty(site.frames)
-        print(io, "\nStacktrace not available, launch the kernel with `@cuda debug_level=2` or run Julia with -g2 for more details.")
-    else
-        print(io, "\nStacktrace:")
-        for (i, frame) in enumerate(site.frames)
-            print(io, "\n [", i, "] ", frame.func, " at ", frame.file, ":", frame.line)
-        end
+    if site === nothing
+        print(io, "\nFor more details, launch the kernel with `@cuda debug_level=1` or run Julia with -g1.")
+        return
     end
+    isempty(site.reason) || print(io, ": ", site.reason)
+    GPUCompiler.show_backtrace(io, site)
 end
 
 

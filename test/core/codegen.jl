@@ -206,6 +206,9 @@ end
                                          Tuple{CuDeviceArray{Int,1,AS.Global},Int};
                                          debug_level, raw=true))
         @test occursin(r"\.target .+, debug", asm) == (debug_level >= 2)
+        # ptxas generates line tables from `.loc` directives alone
+        @test occursin(r"\.loc\s", asm) == (debug_level >= 1)
+        @test occursin(".debug_info", asm) == (debug_level >= 2)
     end
 end
 

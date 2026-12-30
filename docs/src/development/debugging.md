@@ -24,8 +24,8 @@ The `@cuassert` macro (like `@assert`) can also be useful to find issues and abo
 
 ## Stack trace information
 
-If you run into run-time exceptions, stack trace information will by default be very
-limited. For example, given the following out-of-bounds access:
+Exceptions in device code are reported with a stack trace. For example, given the following
+out-of-bounds access:
 
 ```julia
 julia> function kernel(a)
@@ -43,53 +43,72 @@ thread that threw it:
 ```
 julia> synchronize()
 ERROR: KernelException: BoundsError during kernel execution on thread (2, 1, 1) in block (1, 1, 1) of device NVIDIA GeForce RTX 5080: Out-of-bounds array access
-Stacktrace not available, launch the kernel with `@cuda debug_level=2` or run Julia with -g2 for more details.
-```
-
-As the message suggests, we can have CUDA.jl emit more rich stack trace information by
-compiling the kernel at debug level 2. Either pass `debug_level=2` to `@cuda`, which only
-affects that kernel and doesn't require restarting Julia, or set Julia's debug level for the
-whole session by passing `-g2` to the `julia` invocation:
-
-```
-ERROR: KernelException: BoundsError during kernel execution on thread (2, 1, 1) in block (1, 1, 1) of device NVIDIA GeForce RTX 5080: Out-of-bounds array access
 Stacktrace:
- [1] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:49
- [2] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:51
- [3] setindex! at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/array.jl:203
+ [1] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:43
+ [2] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:45
+ [3] setindex! at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/array.jl:212
  [4] kernel at REPL[1]:2
 ```
 
 The kernel only records which of its throw sites threw, and by which thread; the host looks
-up the rest. At debug level 0 (`@cuda debug_level=0`, or passing `-g0` to `julia`), the
-kernel doesn't identify the throw site, and the exception only names the thread:
+up the rest, so stack traces don't make kernels slower. This also means that the trace can't
+tell how the kernel got to a function that isn't inlined, like the one that throws a
+`BoundsError`. If the kernel calls it from several places, the trace lists them (up to four):
+
+```
+julia> function kernel(a, b)
+         x = b[threadIdx().x]
+         a[threadIdx().x] = x
+         return
+       end
+
+julia> @cuda threads=2 kernel(CuArray([1]), CuArray([1]))
+
+julia> synchronize()
+ERROR: KernelException: BoundsError during kernel execution on thread (2, 1, 1) in block (1, 1, 1) of device NVIDIA GeForce RTX 5080: Out-of-bounds array access
+Stacktrace:
+ [1] throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:43
+Called from one of:
+  - throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:45
+    getindex at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/array.jl:208
+    kernel at REPL[5]:2
+  - throw_boundserror at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/quirks.jl:45
+    setindex! at /home/tim/Julia/pkg/CUDA/CUDACore/src/device/array.jl:212
+    kernel at REPL[5]:3
+```
+
+At debug level 0 (`@cuda debug_level=0`, or passing `-g0` to `julia`), the kernel doesn't
+identify the throw site, and the exception only names the thread:
 
 ```
 julia> @cuda threads=2 debug_level=0 kernel(CuArray([1]))
 
 julia> synchronize()
 ERROR: KernelException: exception thrown during kernel execution on thread (2, 1, 1) in block (1, 1, 1) of device NVIDIA GeForce RTX 5080
+For more details, launch the kernel with `@cuda debug_level=1` or run Julia with -g1.
 ```
 
 
 ## Debug info and line-number information
 
-Setting the debug level does not only enrich stack traces, it also changes the debug info
-emitted in the CUDA module. On debug level 1, which is the default setting if unspecified,
-CUDA.jl emits line number information corresponding to `nvcc -lineinfo`. This information
-does not hurt performance, and is used by a variety of tools to improve the debugging
-experience.
+The debug level also determines the debug info emitted in the CUDA module. On debug level 1,
+which is the default setting if unspecified, CUDA.jl emits line number information
+corresponding to `nvcc -lineinfo`. This information does not hurt performance, and is used by
+a variety of tools, such as Nsight Compute, to relate instructions to source code.
 
-To emit actual debug info as `nvcc -G` does, compile the kernel at debug level 2, by passing
-`debug_level=2` to `@cuda` or by starting Julia with the flag `-g2`. Support for emitting PTX-compatible debug info is a recent addition
-to the NVPTX LLVM back-end, so it's possible this information is incorrect or otherwise
-affects compilation.
+To emit the debug info that `cuda-gdb` needs, as `nvcc -G` does, compile the kernel at debug
+level 2, by passing `debug_level=2` to `@cuda` or by starting Julia with the flag `-g2`. This
+disables optimizations, so expect the kernel to run a lot slower. Support for emitting
+PTX-compatible debug info is a recent addition to the NVPTX LLVM back-end, so it's possible
+this information is incorrect or otherwise affects compilation.
 
 !!! warning
 
     Due to bugs in `ptxas`, you need CUDA 11.5 or higher for debug info support.
 
 To disable all debug info emission, use `debug_level=0` or start Julia with the flag `-g0`.
+On Julia 1.10, `@cuda debug_level` can't bring back source locations, and thus line numbers and
+stack traces, in a session that was started with `-g0`.
 
 
 ## `compute-sanitizer`

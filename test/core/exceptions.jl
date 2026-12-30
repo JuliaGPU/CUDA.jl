@@ -11,6 +11,12 @@ end
 @noinline foo(a, i) = a[1] = i
 bar(a) = (foo(a, 42); nothing)
 
+function two_stores_kernel(arr, i, j)
+    arr[i] = 1
+    arr[j] = 2
+    return
+end
+
 # only one thread throws
 function position_kernel(arr)
     i = threadIdx().y == 2 && blockIdx().z == 3 ? 2 : 1
@@ -39,32 +45,42 @@ err = kernel_exception() do
 end
 @test err.site.name == "BoundsError"
 @test err.site.reason == "Out-of-bounds array access"
-@test isempty(err.site.frames)
+@test any(frame -> frame.func == "store_kernel" && endswith(frame.file, "exceptions.jl"),
+          err.site.frames)
 @test err.thread[1] in (2, 3) && err.thread[2:3] == (1, 1)
 @test err.block[1] in (1, 2) && err.block[2:3] == (1, 1)
 out = sprint(showerror, err)
 @test occursin(r"^KernelException: BoundsError during kernel execution on thread \([23], 1, 1\) in block \([12], 1, 1\)", out)
 @test occursin("Out-of-bounds array access", out)
-@test occursin("Stacktrace not available", out)
+@test occursin(r"\] store_kernel at .*exceptions\.jl:\d+", out)
 
-err = kernel_exception() do
-    @cuda threads=3 debug_level=2 store_kernel(CuArray(zeros(Int)), 1)
+# debug level 2 only adds information for debuggers
+err2 = kernel_exception() do
+    @cuda threads=3 blocks=2 debug_level=2 store_kernel(CuArray(zeros(Int)), 1)
 end
-@test err.site.name == "BoundsError"
-@test err.site.reason == "Out-of-bounds array access"
-@test any(frame -> frame.func == "store_kernel" && endswith(frame.file, "exceptions.jl"),
-          err.site.frames)
-@test occursin(r"\] store_kernel at .*exceptions\.jl:\d+", sprint(showerror, err))
+@test err2.site == err.site
 
 # JuliaGPU/CUDA.jl#329: frames of non-inlined calls
-err = kernel_exception() do
-    ptr = reinterpret(Core.LLVMPtr{Int,AS.Global}, C_NULL)
-    arr = CuDeviceArray{Int,1,AS.Global}(ptr, (0,))
-    @cuda debug_level=2 bar(arr)
+for debug_level in (1, 2)
+    err = kernel_exception() do
+        ptr = reinterpret(Core.LLVMPtr{Int,AS.Global}, C_NULL)
+        arr = CuDeviceArray{Int,1,AS.Global}(ptr, (0,))
+        @cuda debug_level=debug_level bar(arr)
+    end
+    out = sprint(showerror, err)
+    @test occursin(r"\] foo at .*exceptions\.jl:\d+", out)
+    @test occursin(r"\] bar at .*exceptions\.jl:\d+", out)
 end
-out = sprint(showerror, err)
-@test occursin(r"\] foo at .*exceptions\.jl:\d+", out)
-@test occursin(r"\] bar at .*exceptions\.jl:\d+", out)
+
+# where the backtrace could continue in several ways, those are listed
+err = kernel_exception() do
+    @cuda two_stores_kernel(CuArray([0]), 1, 2)
+end
+@test last(err.site.frames).func == "multiple call sites"
+stores = [last(caller) for caller in err.site.callers]
+@test all(frame -> frame.func == "two_stores_kernel", stores)
+@test [frame.line for frame in stores] == first(methods(two_stores_kernel)).line .+ [1, 2]
+@test occursin("Called from one of:", sprint(showerror, err))
 
 end
 

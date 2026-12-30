@@ -15,7 +15,7 @@ are listed as subsections of the minor release they belong to.
 
 ## v6.7 (unreleased)
 
-Requires GPUArrays 12.5, GPUCompiler 2.33 and GPUToolbox 3.10.
+Requires GPUArrays 12.5, GPUCompiler 2.34 and GPUToolbox 3.10.
 
 Kernels can call Julia functions on the host: `@hostcall f(args...)::R` calls `f` and
 returns its result to the calling thread, and `@hostcall async=true f(args...)` returns as
@@ -121,6 +121,11 @@ when kernels print a lot
   views for `q`, `k` and `v` in the padded layout, so the slices of a combined projection no
   longer need to be copied. With the sizes of ViT-B/16 and batch size 32, the copies and
   attention took 220 μs on an RTX 5080, and attention on the views takes 75 μs ([#3761](https://github.com/JuliaGPU/CUDA.jl/issues/3761)).
+- Exceptions in kernels are reported with a device stack trace by default. That used to
+  require debug level 2 (`-g2`, or `@cuda debug_level=2`), which compiles kernels without
+  optimizations. The trace doesn't stop anymore at a function that is called from several
+  places, like the one that throws a `BoundsError`, but lists those calls (up to four)
+  ([#3779](https://github.com/JuliaGPU/CUDA.jl/pull/3779)).
 
 *Bug fixes*:
 

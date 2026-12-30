@@ -166,20 +166,6 @@ function GPUCompiler.mcgen(@nospecialize(job::AnyCUDAJob), mod::LLVM.Module, for
     # object code is LTO-IR from libNVVM, for linking with nvJitLink
     format == LLVM.CodeGenFileType.Object && return asm
 
-    # remove extraneous debug info on lower debug levels
-    if job.config.debug_level < 2
-        # LLVM sets `.target debug` as soon as the debug emission kind isn't NoDebug. this
-        # is unwanted, as the flag makes `ptxas` behave as if `--device-debug` were set.
-        # ideally, we'd need something like LocTrackingOnly/EmitDebugInfo from D4234, but
-        # that got removed in favor of NoDebug in D18808, seemingly breaking the use case of
-        # only emitting `.loc` instructions...
-        #
-        # according to NVIDIA, "it is fine for PTX producers to produce debug info but not
-        # set `.target debug` and if `--device-debug` isn't passed, ptxas will compile in
-        # release mode".
-        asm = replace(asm, r"(\.target .+), debug" => s"\1")
-    end
-
     # The rewrite stamps `.target`/`.version` with the *requested* (cuda-side) values.
     # When the GPUCompiler-side target matches, LLVM already emits the right header
     # (including the `a`/`f` suffix, via the CPU name); we only rewrite when they differ,
@@ -728,7 +714,7 @@ function link_libraries(@nospecialize(job::CompilerJob), asm, needs_cudadevrt::B
                       filter(code -> first(code).format === :ltoir, codes)]
         asm = String(nvjitlink([options; lto_options; "-ptx"], lto_inputs; output=:ptx))
         if job.config.debug_level < 2
-            # (see `mcgen`)
+            # a library with full debug info would disable optimizations for the kernel too
             asm = replace(asm, r"(\.target .+), debug" => s"\1")
         end
         filter!(code -> first(code).format !== :ltoir, codes)
