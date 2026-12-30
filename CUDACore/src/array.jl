@@ -502,6 +502,11 @@ end
   return A
 end
 
+# device arrays can't be read from the host, which the generic constructor would do
+function CuArray{T,N,M}(xs::CuDeviceArray{<:Any,N}) where {T,N,M}
+  throw(ArgumentError("cannot convert a CuDeviceArray to a CuArray. If this happens when passing a struct to a kernel, one of its fields is declared as a `CuArray`; make the type of that field a parameter instead, e.g., `struct Foo{A}; x::A; end`."))
+end
+
 @inline CuArray{T,N}(xs::AbstractArray{<:Any,N}) where {T,N} =
   CuArray{T,N,default_memory}(xs)
 

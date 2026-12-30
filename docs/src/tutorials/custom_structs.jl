@@ -45,6 +45,10 @@ function Adapt.adapt_structure(to, itp::Interpolate)
     ys = Adapt.adapt_structure(to, itp.ys)
     Interpolate(xs, ys)
 end
+# The type parameter `A` lets `Interpolate` hold `CuArray`s on the host and
+# `CuDeviceArray`s in a kernel. If we declared the fields as `CuArray`, the
+# constructor would try to convert the adapted arrays back to `CuArray`s.
+#
 # Now our struct plays nicely with CUDA.jl:
 result = itp.(pts)
 # It works, we get the same result as on the CPU.
