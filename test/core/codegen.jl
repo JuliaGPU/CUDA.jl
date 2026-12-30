@@ -431,6 +431,9 @@ end
     # If no cubin can load, retain only a PTX-compatible target for reflection.
     @test select_ptxas_sm([sm"80", sm"80a", sm"90", sm"90a"], v"12.0") == sm"90"
     @test select_ptxas_sm([sm"120"], v"9.0") === nothing
+
+    # no device is needed for an explicit architecture
+    @test CUDACore.compiler_config(nothing; arch=sm"80").params.sm == sm"80"
 end
 
 @testset "LLVM target selection" begin
