@@ -167,6 +167,67 @@ end
 end
 
 
+@testset "kernel calls with freed memory" begin
+    function write_first(output, value)
+        output[1] = value
+        return
+    end
+    write_captured(output) = value -> write_first(output, value)
+
+    kernel = @cuda launch=false write_first(CuArray([0]), 1)
+    capturing_kernel = @cuda launch=false write_captured(CuArray([0]))(1)
+    reallocate!(a) = resize!(a, 1000)
+    for free! in (reallocate!, CUDA.unsafe_free!)
+        a = CuArray([0])
+        call = CUDA.KernelCall(write_first, a, 1)
+        free!(a)
+        @test_throws "memory that has been freed" CUDA.kernel_launch(kernel, call)
+        @test_throws "memory that has been freed" CUDA.capture() do
+            CUDA.kernel_launch(kernel, call)
+        end
+
+        # captured by the function
+        a = CuArray([0])
+        capturing_call = CUDA.KernelCall(write_captured(a), 1)
+        free!(a)
+        @test_throws "memory that has been freed" CUDA.kernel_launch(capturing_kernel,
+                                                                     capturing_call)
+
+        # rebinding the array replaces the memory
+        b = CuArray([0])
+        CUDA.kernel_launch(kernel, CUDA.rebind(call, b, 1))
+        @test Array(b) == [1]
+    end
+
+    # a failed launch doesn't hold on to the other memory it uses
+    copy_first(output, input) = write_first(output, input[1])
+    a, b = CuArray([1]), CuArray([0])
+    call = CUDA.KernelCall(copy_first, b, a)
+    CUDA.unsafe_free!(a)
+    @test_throws "memory that has been freed" CUDA.kernel_launch(CUDA.kernel_compile(call), call)
+    @test fetch(Threads.@spawn Array(b)) == [0]
+
+    # memory that another array shares isn't freed
+    a = CuArray([0, 0])
+    v = view(a, 1:1)
+    call = CUDA.KernelCall(write_first, a, 1)
+    resize!(a, 1000)
+    CUDA.kernel_launch(kernel, call)
+    @test Array(v) == [1]
+    @test Array(view(a, 1:1)) == [0]
+
+    # nor is memory that a graph uses, until the graph is destroyed
+    a = CuArray([0])
+    call = CUDA.KernelCall(write_first, a, 1)
+    graph = CUDA.capture(() -> CUDA.kernel_launch(kernel, call))
+    CUDA.unsafe_free!(a)
+    CUDA.kernel_launch(kernel, call)
+    finalize(graph)
+    CUDA.reclaim()
+    @test_throws "memory that has been freed" CUDA.kernel_launch(kernel, call)
+end
+
+
 # a callable whose conversion isn't idempotent
 struct WriteDoubled
     value::Int

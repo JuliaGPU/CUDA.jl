@@ -149,6 +149,9 @@ when kernels print a lot
   or that work on another stream was still writing. `CUDA.kernel_launch(kernel, call)` uses
   the arrays captured by the function of `call`, also if `kernel` was compiled for another
   call.
+- Launching a `CUDA.KernelCall` throws an `ArgumentError` if the memory of one of its arrays
+  has been freed since the call was created, e.g., by a `resize!` that reallocates. The kernel
+  used to access the freed memory, which could belong to another array by then.
 - Enzyme's reverse mode supports kernels whose function captures arrays that are constant.
 
 *Minor changes*:

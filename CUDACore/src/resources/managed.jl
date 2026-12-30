@@ -67,7 +67,8 @@ mutable struct Managed{M}
 
   # how many leases keep this memory from being released: one of the owner (e.g. an array),
   # and those of graphs, which can outlive the owner. `pending` is what the owner wants to be
-  # called when the last lease ends, and is set before the owner ends its lease.
+  # called when the last lease ends, and is set before the owner ends its lease. there are no
+  # leases once the memory has been released (see `isreleased`).
   Base.@atomic leases::Int
   pending::Union{Nothing,Callback}
 
@@ -313,6 +314,7 @@ function take_ownership!(managed::Managed{M}; state=active_state(),
                          capturing::Bool=is_capturing(stream),
                          external::Bool=false) where {M}
   sizeof(managed) == 0 && return managed
+  isreleased(managed) && throw_released()
   check_owned(stream)
 
   M == UnifiedMemory && attach_globally!(managed, stream, capturing)
@@ -453,12 +455,17 @@ end
 """
     lease!(managed::Managed)
 
-Prevent memory from being released until a matching call to [`unlease!`](@ref). This is only
-allowed while the memory's owner has not released it, or while another lease is held.
+Prevent memory from being released until a matching call to [`unlease!`](@ref). Throws an
+`ArgumentError` if the memory has already been released, i.e., if its owner has released it
+and no other lease is held.
 """
 function lease!(managed::Managed)
-  Base.@atomic managed.leases += 1
-  return managed
+  leases = Base.@atomic managed.leases
+  while leases > 0
+    leases, leased = Base.@atomicreplace managed.leases leases => leases + 1
+    leased && return managed
+  end
+  throw_released()
 end
 
 """
@@ -479,10 +486,20 @@ end
 # end the lease of the memory's owner, and release the memory by calling `f(managed)`, now, or
 # when the last lease ends. this can be called from a finalizer, as long as `f` can be.
 function release(f, managed::Managed)
-  # if the owner has the only lease, nobody else can take one anymore, so there's no need to
-  # end it first
-  (Base.@atomic managed.leases) == 1 && return (f(managed); nothing)
+  # if the owner has the only lease, the memory can be released right away
+  _, released = Base.@atomicreplace managed.leases 1 => 0
+  released && return (f(managed); nothing)
   managed.pending = Callback(() -> f(managed))
   unlease!(managed)
   return
 end
+
+# whether the memory was released, and may have been allocated again since. objects that store
+# a pointer to memory without owning it, like a `KernelCall`, can still refer to it.
+isreleased(managed::Managed) = (Base.@atomic managed.leases) == 0
+
+@noinline throw_released() =
+  throw(ArgumentError("""cannot use GPU memory that has been freed.
+
+                         If this happens when launching a `KernelCall`, create a new call: it uses the
+                         memory that its arguments had when it was created."""))

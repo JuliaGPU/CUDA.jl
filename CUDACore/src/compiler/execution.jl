@@ -76,6 +76,12 @@ An description of a kernel call. It contains a backend-specific converted
 function and arguments, together with the source objects that own them. Cache
 compiled kernels rather than calls, because a call pins its host arguments and
 is tied to the device, context, and task that were current when it was created.
+
+A call uses the memory that its arguments had when it was created, which has to stay
+allocated until the call has been launched, so don't free or `resize!` arrays in between.
+Launching a call whose memory CUDA.jl has already freed throws an `ArgumentError`. Create a
+new call in that case, or [`rebind`](@ref) the argument.
+
 The calls that `@cuda` creates for launching a kernel only live for the duration of
 the launch, so hooks that convert or compile them must not retain them (or the
 `KernelAdaptor` used for converting them).
