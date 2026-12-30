@@ -401,16 +401,16 @@ end
 ## coalesced group
 
 function shfl(cg::coalesced_group, elem, src_rank)
+    @boundscheck 1 <= src_rank <= num_threads(cg) || throw(BoundsError(cg, src_rank))
     # the lane has to have a single type, or the shuffle is emitted once for every type
-    src_rank = Int32(src_rank)
-    lane = if src_rank == 0
+    src_rank = src_rank % Int32
+    lane = if src_rank == 1
         CUDACore.ffs(cg.mask)
     elseif num_threads(cg) == 32
         src_rank
     else
         CUDACore.fns(cg.mask, 0, src_rank) + 1i32
     end
-    @boundscheck lane > 0 || throw(BoundsError(cg, src_rank))
 
     shfl_sync(cg.mask, elem, lane)
 end
