@@ -1015,9 +1015,9 @@ The following keyword arguments are supported:
 - `always_inline`: inline all function calls in the kernel
 - `debug_level`: the debug level to compile the kernel at, defaulting to the session's
   `-g` level. At `0`, the `KernelException` that reports an exception only names the
-  thread that threw it, `1` also identifies the exception and emits line number
-  information, and `2` also gives a device-side stack trace and emits full debug info
-  (like `nvcc -G`).
+  thread that threw it, `1` also identifies the exception, with a device-side stack trace,
+  and emits line number information, and `2` emits full debug info for `cuda-gdb` (like
+  `nvcc -G`), which disables optimizations.
 - `fastmath`: use less precise square roots and math functions, and flush denormals
 - `arch` and `ptx`: override the GPU architecture (matching nvcc/ptxas `-arch`) and the
   PTX ISA version to compile for. `arch` accepts either an [`SMVersion`](@ref) via the
