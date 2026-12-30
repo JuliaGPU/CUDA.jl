@@ -1,8 +1,7 @@
 export WMMA
 module WMMA
 
-import ..LLVM
-using ..CUDACore: AS, GPUCompiler, @device_function, @device_override,
+using ..CUDACore: AS, GPUCompiler, @device_function, @device_override, nvvm_call, collective,
                   require_sm_70, require_sm_72, require_sm_80
 using Core: LLVMPtr
 using BFloat16s: BFloat16
@@ -201,19 +200,6 @@ end
 ################################################################################
 # REGISTERS
 ################################################################################
-
-# The intrinsics return several registers as an LLVM struct, which only a Julia struct with
-# as many fields lowers to (an `NTuple` is an LLVM array). See CUDAnative.jl#587.
-for n in unique(register_count(mat, ptx, shape) for ((mat, shape, ptx), _) in fragments)
-    n == 1 && continue
-    name = Symbol(:Registers, n)
-    @eval struct $name{R}
-        $((:($(Symbol(:x, i))::R) for i in 1:n)...)
-    end
-    @eval @inline registers(x::$name) = $(Expr(:tuple, (:(x.$(Symbol(:x, i))) for i in 1:n)...))
-end
-@inline registers(x) = (x,)
-return_type(R, n) = n == 1 ? R : :($(Symbol(:Registers, n)){$R})
 
 # Fragments hold elements, the intrinsics take and return registers. Several 8- or 16-bit
 # elements are packed in a register, low bits first.
@@ -454,8 +440,9 @@ mma(a::Fragment, b::Fragment, c::Fragment, config::Type{<:Config}, rounding::Rou
 
 const uses = Dict(:a => MatrixA, :b => MatrixB, :c => Accumulator, :d => Accumulator)
 
-# On LLVM versions with typed pointers, the intrinsic names include the pointee type.
-const pointer_suffix = LLVM.version() < v"17" ? "i8" : ""
+# All threads of a warp have to execute these operations together. LLVM's intrinsics don't
+# say so (LLVM 24 only adds it to `mma`, llvm/llvm-project#248297), so mark the calls as
+# `collective`. That requires inlining the wrappers.
 
 # Loads and stores, of every fragment in every layout and address space
 for ((mat, shape, ptx), sm) in fragments, (layout, L) in layouts, (as_name, as) in address_spaces
@@ -465,16 +452,16 @@ for ((mat, shape, ptx), sm) in fragments, (layout, L) in layouts, (as_name, as) 
     len = fragment_length(mat, ptx, shape)
     as = Int(as)
     op = mat === :d ? :store : :load
-    intrinsic = "llvm.nvvm.wmma.$(geometry(shape)).$op.$mat.$layout.stride.$ptx.p$as$pointer_suffix"
+    intrinsic = "llvm.nvvm.wmma.$(geometry(shape)).$op.$mat.$layout.stride.$ptx.p$as"
     name = Symbol(join(filter(!isempty, string.(["llvm_wmma", op, mat, layout, geometry(shape), as_name, "stride", ptx])), "_"))
     require = Symbol(:require_sm_, sm)
 
     if mat === :d
         @eval begin
-            @device_function function $name(dst_addr, data, stride)
+            @device_function @inline function $name(dst_addr, data, stride)
                 $require()
-                ccall($intrinsic, llvmcall, Nothing, (LLVMPtr{$T, $as}, $(fill(R, n)...), Int32),
-                      dst_addr, $((:(data[$i]) for i in 1:n)...), stride)
+                nvvm_call($(Val(Symbol(intrinsic))), Val(collective), Nothing,
+                          Tuple{LLVMPtr{$T, $as}, NTuple{$n, $R}, Int32}, dst_addr, data, stride)
             end
             @doc (@doc llvm_wmma_store) $name
 
@@ -488,10 +475,10 @@ for ((mat, shape, ptx), sm) in fragments, (layout, L) in layouts, (as_name, as) 
         # the fragment of C doesn't remember the layout it was loaded with
         FL = mat === :c ? Unspecified : L
         @eval begin
-            @device_function function $name(src_addr, stride)
+            @device_function @inline function $name(src_addr, stride)
                 $require()
-                registers(ccall($intrinsic, llvmcall, $(return_type(R, n)), (LLVMPtr{$T, $as}, Int32),
-                                src_addr, stride))
+                nvvm_call($(Val(Symbol(intrinsic))), Val(collective), NTuple{$n, $R},
+                          Tuple{LLVMPtr{$T, $as}, Int32}, src_addr, stride)
             end
             @doc (@doc llvm_wmma_load) $name
 
@@ -532,12 +519,10 @@ for op in ops, shape in op.shapes, ab in op.ab, c in op.c, d in op.d,
     require = Symbol(:require_sm_, op.sm)
 
     @eval begin
-        @device_function function $name(a, b, c)
+        @device_function @inline function $name(a, b, c)
             $require()
-            registers(ccall($intrinsic, llvmcall, $(return_type(RD, nd)),
-                            ($(fill(RA, na)...), $(fill(RA, nb)...), $(fill(RC, nc)...)),
-                            $((:(a[$i]) for i in 1:na)...), $((:(b[$i]) for i in 1:nb)...),
-                            $((:(c[$i]) for i in 1:nc)...)))
+            nvvm_call($(Val(Symbol(intrinsic))), Val(collective), NTuple{$nd, $RD},
+                      Tuple{NTuple{$na, $RA}, NTuple{$nb, $RA}, NTuple{$nc, $RC}}, a, b, c)
         end
         @doc (@doc llvm_wmma_mma) $name
         export $name
