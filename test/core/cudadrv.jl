@@ -422,6 +422,8 @@ let
     @test CUDA.CuDim3(2)       == CUDA.CuDim3(Cuint(2),Cuint(1),Cuint(1))
     @test_throws InexactError CUDA.CuDim3(typemax(Int64))
 
+    @test string(CUDA.CuDim3((4, 3))) == "CuDim3(4, 3, 1)"
+
     # CuDim type alias should accept conveniently-typed dimensions
     @test isa(2,        CUDA.CuDim)
     @test isa((2,),     CUDA.CuDim)
@@ -897,6 +899,32 @@ let
 
     md2 = CuModuleFile(joinpath(@__DIR__, "ptx/vadd.ptx"))
     @test md != md2
+
+    # with options, which aren't modified
+    options = Dict{CUDACore.CUjit_option,Any}(CUDACore.JIT_LOG_VERBOSE => true)
+    md3 = CuModule(ptx, options)
+    @test CuFunction(md3, "vadd") isa CuFunction
+    @test collect(keys(options)) == [CUDACore.JIT_LOG_VERBOSE]
+
+    # when debugging, we set these options ourselves (not all drivers write a log, though)
+    options[CUDACore.JIT_INFO_LOG_BUFFER] = zeros(UInt8, 1024)
+    Base.CoreLogging.with_logger(Test.TestLogger(min_level=Base.CoreLogging.Debug)) do
+        @test CUDACore.isdebug()
+        @test CuFunction(CuModule(ptx, options), "vadd") isa CuFunction
+    end
+    @test length(options) == 2
+
+    # errors contain the log of the PTX compiler
+    @test_throws "instruction: 'foo'" CuModule(replace(ptx, "ret;" => "foo;"))
+    # (also if the size of the buffer for that log is passed)
+    options[CUDACore.JIT_ERROR_LOG_BUFFER_SIZE_BYTES] = Ptr{Cvoid}(1)
+    @test_throws "instruction: 'foo'" CuModule(replace(ptx, "ret;" => "foo;"), options)
+
+    # PTX is inspected for printing functions, while FATBINs are conservatively assumed to print
+    @test !CUDACore.can_print(ptx)
+    @test CUDACore.can_print(ptx * "\n// vprintf")
+    @test CUDACore.can_print(ptx * "\n// __assertfail")
+    @test CUDACore.can_print(UInt8[0x50, 0xed, 0x55, 0xba, codeunits(ptx)...])
 end
 
 @test_throws Exception CuModule("foobar")

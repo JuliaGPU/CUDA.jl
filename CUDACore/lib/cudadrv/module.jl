@@ -47,11 +47,14 @@ end
 const printf_loaded = Threads.Atomic{Bool}(false)
 
 # the symbol table of a CUBIN, which is what kernels are compiled to, names the functions that
-# print. other images aren't inspected (FATBINs can be compressed), but assumed to print.
+# print. PTX names them in its text as well. other images aren't inspected (FATBINs can be
+# compressed), but assumed to print.
 function can_print(image::AbstractVector{UInt8})
     contains(needle) = findfirst(codeunits(needle), image) !== nothing
     is_cubin = length(image) >= 4 && view(image, 1:4) == codeunits("\x7fELF")
-    return !is_cubin || contains("vprintf") || contains("__assertfail")
+    is_fatbin = length(image) >= 4 && view(image, 1:4) == b"\x50\xed\x55\xba"
+    is_ptx = !is_cubin && !is_fatbin && contains(".version ") && contains(".target ")
+    return (!is_cubin && !is_ptx) || contains("vprintf") || contains("__assertfail")
 end
 can_print(image::AbstractString) = can_print(codeunits(image))
 can_print(@nospecialize(image)) = true
@@ -72,20 +75,38 @@ mutable struct CuModule
     # whether CUDA.jl unloads the module (see `unsafe_wrap`)
     const owned::Bool
 
-    function CuModule(data, options::Dict{CUjit_option,Any}=Dict{CUjit_option,Any}())
+    CuModule(data) = CuModule(data, CUjit_option[], Ptr{Cvoid}[], isdebug())
+    function CuModule(data, options::Dict{CUjit_option,Any})
+        # leave out the options that are set below
+        debug = isdebug()
+        internal = [JIT_ERROR_LOG_BUFFER, JIT_ERROR_LOG_BUFFER_SIZE_BYTES]
+        debug && push!(internal, JIT_INFO_LOG_BUFFER, JIT_INFO_LOG_BUFFER_SIZE_BYTES,
+                                 JIT_LOG_VERBOSE)
+        options = filter(((opt, _),) -> !(opt in internal), options)
+        GC.@preserve options CuModule(data, encode(options)..., debug)
+    end
+
+    # (separate from encoding the options, which takes dynamic calls that can't be trimmed)
+    function CuModule(data, optionKeys::Vector{CUjit_option}, optionVals::Vector{Ptr{Cvoid}},
+                      debug::Bool)
         handle_ref = Ref{CUmodule}()
 
         printf_loaded[] || !can_print(data) || (printf_loaded[] = true)
 
-        options[JIT_ERROR_LOG_BUFFER] = Vector{UInt8}(undef, 1024*1024)
-        if isdebug()
-            options[JIT_INFO_LOG_BUFFER] = Vector{UInt8}(undef, 1024*1024)
-            options[JIT_LOG_VERBOSE] = true
+        error_log = Vector{UInt8}(undef, 1024*1024)
+        error_log[1] = 0
+        push!(optionKeys, JIT_ERROR_LOG_BUFFER, JIT_ERROR_LOG_BUFFER_SIZE_BYTES)
+        push!(optionVals, pointer(error_log), Ptr{Cvoid}(sizeof(error_log)))
+        info_log = UInt8[0]
+        if debug
+            resize!(info_log, 1024*1024)
+            push!(optionKeys, JIT_INFO_LOG_BUFFER, JIT_INFO_LOG_BUFFER_SIZE_BYTES,
+                              JIT_LOG_VERBOSE)
+            push!(optionVals, pointer(info_log), Ptr{Cvoid}(sizeof(info_log)), Ptr{Cvoid}(1))
         end
-        optionKeys, optionVals = encode(options)
 
         try
-            GC.@preserve data begin
+            GC.@preserve data error_log info_log begin
                 checked_cuModuleLoadDataEx(handle_ref, pointer(data),
                                            length(optionKeys),
                                            optionKeys, optionVals)
@@ -94,8 +115,7 @@ mutable struct CuModule
             if isa(err, CuError) && err.code in (ERROR_NO_BINARY_FOR_GPU,
                                                  ERROR_INVALID_IMAGE,
                                                  ERROR_INVALID_PTX)
-                options = decode(optionKeys, optionVals)
-                log = GC.@preserve options unsafe_string(pointer(options[JIT_ERROR_LOG_BUFFER]))
+                log = GC.@preserve error_log unsafe_string(pointer(error_log))
                 # the JIT log is only populated when compiling or linking; if the driver
                 # rejected the image outright, the CuError (and its driver log) is all we have
                 isempty(log) && rethrow()
@@ -105,12 +125,10 @@ mutable struct CuModule
             end
         end
 
-        if isdebug()
-            options = decode(optionKeys, optionVals)
-            if !isempty(options[JIT_INFO_LOG_BUFFER])
-                @debug """JIT info log:
-                          $(options[JIT_INFO_LOG_BUFFER])""" _group=:CUDA
-            end
+        log = GC.@preserve info_log unsafe_string(pointer(info_log))
+        if !isempty(log)
+            @debug """JIT info log:
+                      $log""" _group=:CUDA
         end
 
         ctx = current_context()

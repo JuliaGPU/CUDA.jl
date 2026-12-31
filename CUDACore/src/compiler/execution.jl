@@ -1099,20 +1099,28 @@ function cufunction_link(source::Core.MethodInstance; kwargs...)
         for (cached_ctx, fun, state) in res.kernels
             cached_ctx === ctx && return LinkedKernel(fun, state, res.param_spill)
         end
-        fun = link_kernel(res.image::Vector{UInt8}, res.entry::String, res.relocations)
-        record_link!()
-        exception_info, exception_sites = create_exceptions!(fun.mod, res.exception_sites)
-        hostcall = res.hostcall_targets === nothing ? null_hostcall_client :
-                                                      hostcall_link!(fun, res.hostcall_targets)
-        state = KernelState(exception_info, hostcall, exception_sites, UInt32(0))
+        linked = link_results(load_image(res.image::Vector{UInt8}), res,
+                              res.hostcall_targets)
         # don't cache session-local handles while generating output: the results struct
         # is serialized into the package image along with its CodeInstance, and the
         # handles would come back dangling.
         if ccall(:jl_generating_output, Cint, ()) != 1
-            push!(res.kernels, (ctx, fun, state))
+            push!(res.kernels, (ctx, linked.fun, linked.state))
         end
-        return LinkedKernel(fun, state, res.param_spill)
+        return linked
     end
+end
+
+# link a kernel from a loaded image, and set up its state. `res` is a `CUDACompilerResults`,
+# or a `PrebuiltKernel`, which can't have hostcalls.
+function link_results(mod::CuModule, res, hostcall_targets)
+    fun = link_kernel(mod, res.entry::String, res.relocations)
+    record_link!()
+    exception_info, exception_sites = create_exceptions!(fun.mod, res.exception_sites)
+    hostcall = hostcall_targets === nothing ? null_hostcall_client :
+                                              hostcall_link!(fun, hostcall_targets)
+    state = KernelState(exception_info, hostcall, exception_sites, UInt32(0))
+    return LinkedKernel(fun, state, res.param_spill)
 end
 
 # task-local RNG for kernel launch seeds, so that launching a kernel does not

@@ -1,0 +1,14 @@
+name = "TrimTest"
+uuid = "5d1b2c47-8e3a-4f6b-9c0d-7a2e4b6f8c13"
+version = "0.1.0"
+
+[deps]
+CUDACore = "bd0ed864-bdfe-4181-a5ed-ce625a5fdea2"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+
+[sources]
+CUDACore = {path = "../../CUDACore"}
+
+[extras]
+CUDA_Compiler_jll = "d1e2174e-dfdc-576e-b43e-73b79eb1aca8"
+CUDA_Runtime_jll = "76a88914-d11a-5bdc-97e0-2f5a05c973a2"

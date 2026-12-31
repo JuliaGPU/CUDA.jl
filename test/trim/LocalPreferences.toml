@@ -1,0 +1,6 @@
+# (no GPU to select a CUDA toolkit for when building)
+[CUDA_Runtime_jll]
+version = "13.0"
+
+[CUDA_Compiler_jll]
+version = "13.0"

@@ -95,8 +95,8 @@ function code_sass(io::IO, job::CompilerJob; raw::Bool=false)
 
     compiled = CUDACore.compile(job)
     with_cupti_lock(CUPTI.callback_lock) do
-        CUPTI.@enable! cfg CUDACore.link_kernel(compiled.image, compiled.entry,
-                                                compiled.relocations)
+        CUPTI.@enable! cfg CUDACore.link_kernel(CUDACore.load_image(compiled.image),
+                                              compiled.entry, compiled.relocations)
     end
 
     for (_, cubin) in cubins

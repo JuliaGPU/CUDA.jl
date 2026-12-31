@@ -337,6 +337,24 @@ keyword instead), are not supported. An invalid flag makes `ptxas` fail, and the
 message lists the flags it received.
 
 
+### Prebuilt kernel target (`juliac --trim`)
+
+When building a trimmed executable or library with `juliac --trim`, CUDA.jl compiles
+kernels to PTX without probing a GPU. By default it targets `sm_75` and PTX ISA `8.0`. To
+override the target for the project being built, declare `CUDACore` in the project's
+`[deps]` or `[extras]` and set the `prebuilt_arch` and `prebuilt_ptx` preferences on it:
+
+```toml
+# LocalPreferences.toml
+[CUDACore]
+prebuilt_arch = "sm_80"
+prebuilt_ptx = "8.1"
+```
+
+Prebuilding uses LLVM's NVPTX back-end directly and skips `ptxas`, so non-default
+`codegen` and `ptxas_flags` preferences aren't supported and make the build fail.
+
+
 ## Precompiling CUDA.jl without CUDA
 
 CUDA.jl can be precompiled and imported on systems without a GPU or CUDA installation. This
