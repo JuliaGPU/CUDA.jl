@@ -203,7 +203,7 @@ end
 """
     block_rank(gg::grid_group)
 
-Rank of the calling block within [0, num_blocks)
+Rank of the calling block along the interval `[1, num_blocks()]`.
 """
 block_rank(gg::grid_group) = vec3_to_linear(Int64, blockIdx(), gridDim())
 
@@ -255,7 +255,7 @@ struct coalesced_group <: thread_group
     metaGroupSize::UInt16
     metaGroupRank::UInt16
 
-    coalesced_group(mask::UInt32) = new(mask, CUDACore.popc(mask), 0, 1)
+    coalesced_group(mask::UInt32) = new(mask, CUDACore.popc(mask), 1, 1)
 end
 
 """
@@ -401,16 +401,16 @@ end
 ## coalesced group
 
 function shfl(cg::coalesced_group, elem, src_rank)
+    @boundscheck 1 <= src_rank <= num_threads(cg) || throw(BoundsError(cg, src_rank))
     # the lane has to have a single type, or the shuffle is emitted once for every type
-    src_rank = Int32(src_rank)
-    lane = if src_rank == 0
+    src_rank = src_rank % Int32
+    lane = if src_rank == 1
         CUDACore.ffs(cg.mask)
     elseif num_threads(cg) == 32
         src_rank
     else
         CUDACore.fns(cg.mask, 0, src_rank) + 1i32
     end
-    @boundscheck lane > 0 || throw(BoundsError(cg, src_rank))
 
     shfl_sync(cg.mask, elem, lane)
 end
@@ -421,8 +421,8 @@ function shfl_down(cg::coalesced_group, elem, delta)
     end
 
     lane = CUDACore.fns(cg.mask, laneid() - 1i32, delta + 1i32) + 1i32
-    @boundscheck lane > 0 || throw(BoundsError(cg, laneid()+delta))
-    if lane > 32
+    if lane == 0
+        # past the end of the group, threads get their own value
         lane = laneid()
     end
 
@@ -435,8 +435,8 @@ function shfl_up(cg::coalesced_group, elem, delta)
     end
 
     lane = CUDACore.fns(cg.mask, laneid() - 1i32, -(delta + 1i32)) + 1i32
-    @boundscheck lane > 0 || throw(BoundsError(cg, laneid()-delta))
-    if lane > 32
+    if lane == 0
+        # past the end of the group, threads get their own value
         lane = laneid()
     end
 
@@ -493,10 +493,7 @@ const memcpy_group = Union{thread_block, coalesced_group}
 Make all threads in this group wait for all previously submitted [`memcpy_async`](@ref)
 operations to complete.
 """
-function wait(group::memcpy_group)
-    wait_prior(group, 0)
-    sync(group)
-end
+@inline wait(group::memcpy_group) = wait_prior(group, 0)
 
 """
     wait_prior(group, stage)

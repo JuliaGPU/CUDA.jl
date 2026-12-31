@@ -192,9 +192,10 @@ end
     # Reinterpret the input mask instead of letting `ccall` convert them with a range check
     mask %= UInt32
 
+    # the 0-based position of the bit, or -1 if there is none
     pos = ccall("llvm.nvvm.fns", llvmcall, Int32,
                 (UInt32, Int32, Int32), mask, base, offset)
-    assume(within(UInt32(0), UInt32(32)), pos)
+    assume(within(Int32(-1), Int32(31)), pos)
 end
 
 @device_function popc(x::Union{Int32, UInt32, Int64, UInt64}) = count_ones(x) % Int32

@@ -227,6 +227,44 @@ end
     end
 end
 
+@testset "shuffle rank" begin
+    function kernel(d, lower, upper, rank)
+        if lower <= threadIdx().x <= upper
+            d[threadIdx().x] = CG.shfl(CG.coalesced_threads(), d[threadIdx().x], rank)
+        end
+        return
+    end
+
+    warpsize = CUDA.warpsize(device())
+    a = rand(Int32, warpsize)
+    @testset for (lower, upper) in ((1, warpsize), (11, 20))
+        n = upper - lower + 1
+        for rank in (1, 2, n)
+            d_a = CuArray(a)
+            @cuda threads=warpsize kernel(d_a, lower, upper, rank)
+            @test Array(d_a) == [a[1:lower-1]; fill(a[lower+rank-1], n); a[upper+1:end]]
+        end
+        # (exceptions occasionally hang under compute-sanitizer)
+        if !sanitize
+            for rank in (0, n + 1)
+                kernel_exception(() -> @cuda threads=warpsize kernel(CuArray(a), lower, upper, rank))
+            end
+        end
+    end
+end
+
+@testset "meta group" begin
+    function kernel(d)
+        warp = CG.coalesced_threads()
+        d[1] = CG.meta_group_rank(warp)
+        d[2] = CG.meta_group_size(warp)
+        return
+    end
+    d = CUDA.zeros(Int, 2)
+    @cuda kernel(d)
+    @test Array(d) == [1, 1]
+end
+
 @testset "warp-aggregated atomic increment" begin
     # from https://developer.nvidia.com/blog/cooperative-groups/
     @inline function atomic_agg_inc!(ptr)
