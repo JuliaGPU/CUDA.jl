@@ -36,6 +36,23 @@
             threadIdx().x
         end
     end
+
+    @testset "active mask" begin
+        # identical calls in both arms of a branch have different results
+        function kernel(out)
+            i = laneid()
+            if i <= 8
+                @inbounds out[i] = active_mask()
+            else
+                @inbounds out[i] = ~active_mask()
+            end
+            return
+        end
+
+        out = CUDA.zeros(UInt32, 32)
+        @cuda threads=32 kernel(out)
+        @test Array(out) == fill(0x000000ff, 32)
+    end
 end
 
 

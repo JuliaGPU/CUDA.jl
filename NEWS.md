@@ -157,6 +157,8 @@ when kernels print a lot
   garbage on Julia 1.10, where LLVM moved the operation into the branch, and identical WMMA
   operations in both arms of a branch are no longer merged. Functions that contain WMMA
   operations still have to be inlined into the function with the branch.
+- `active_mask()`, and so `CG.coalesced_threads()`, no longer includes threads that took the
+  other arm of a branch on Julia 1.12 and earlier, if that arm calls it too.
 
 *Minor changes*:
 
