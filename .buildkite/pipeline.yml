@@ -100,15 +100,15 @@ steps:
     depends_on: "julia"
     steps:
       # every toolkit of a major version uses the compiler of its newest toolkit (see
-      # below), so only that toolkit runs the tests that depend on the compiler. the newest
-      # one runs all tests.
+      # below), so only that toolkit runs the tests that depend on the compiler. the
+      # full GPUArrays testsuite only runs with the newest toolkit, as part of the Julia jobs.
       - &cuda
         label: "CUDA {{matrix.cuda}}"
         plugins:
           - JuliaCI/julia#v1:
               version: "1.13"
           - JuliaCI/julia-test#v1:
-              test_args: "--quickfail --all"
+              test_args: "--quickfail core tools libraries"
           - JuliaCI/julia-coverage#v1:
               dirs: ["."]
         agents:
@@ -131,14 +131,13 @@ steps:
           esac
           echo -e "[CUDA_Runtime_jll]\nversion = \"{{matrix.cuda}}\"\n\n[CUDA_Compiler_jll]\nversion = \"$${compiler}\"" >LocalPreferences.toml
 
-      # the newest CUDA 12 toolkit, without the GPUArrays testsuite (which is unlikely to
-      # depend on the toolkit)
+      # the newest CUDA 12 toolkit also runs the sparse tests of GPUArrays, which use cuSPARSE
       - <<: *cuda
         plugins:
           - JuliaCI/julia#v1:
               version: "1.13"
           - JuliaCI/julia-test#v1:
-              test_args: "--quickfail core tools libraries"
+              test_args: "--quickfail core tools libraries gpuarrays/sparse"
           - JuliaCI/julia-coverage#v1:
               dirs: ["."]
         matrix:

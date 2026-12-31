@@ -429,9 +429,8 @@ julia> Array(a) \ Array(b)
 
 ## Sparse arrays
 
-Sparse array functionality from the
-[cuSPARSE](https://docs.nvidia.com/cuda/cusparse/index.html) library is mainly available
-through functionality from the SparseArrays package applied to `CuSparseArray` objects:
+Use the `SparseArrays` package to work with sparse vectors and matrices on the GPU. For example,
+`CuSparseVector` copies a sparse vector to the GPU:
 
 ```jldoctest
 julia> using SparseArrays, cuSPARSE
@@ -445,7 +444,7 @@ julia> x = sprand(10,0.2)
   [10]  =  0.424742
 
 julia> d_x = CuSparseVector(x)
-10-element CuSparseVector{Float64, Int32} with 5 stored entries:
+10-element GPUSparseVector{Float64, Int32} with 5 stored entries in CuArray:
   [2 ]  =  0.538639
   [4 ]  =  0.89699
   [6 ]  =  0.258478
@@ -464,9 +463,26 @@ julia> nnz(d_x)
 5
 ```
 
-For 2-D arrays the `CuSparseMatrixCSC` and `CuSparseMatrixCSR` can be used.
+For matrices, use `CuSparseMatrixCSC`, `CuSparseMatrixCSR` or `CuSparseMatrixCOO`. Their
+constructors copy host matrices to the GPU, and convert between formats and from dense arrays:
 
-Non-integrated functionality can be access directly in the cuSPARSE submodule again.
+```julia
+A = sprand(Float32, 1000, 1000, 0.01)
+d_A = CuSparseMatrixCSR(A)          # or `cu(A)`, which returns a CuSparseMatrixCSC
+d_A * CUDA.ones(Float32, 1000)      # products with dense and sparse arrays
+2 .* d_A .+ d_A                     # broadcasts that preserve zeros return a sparse array
+d_A[1:10, :]
+CuArray(d_A)                        # dense array on the GPU
+SparseMatrixCSC(d_A)                # copy back to the host
+
+# assemble from coordinates in any order, adding repeated ones together
+sparse(cu([2, 1, 2]), cu([1, 2, 1]), cu([1f0, 2f0, 3f0]), 2, 2; fmt=:csr)
+```
+
+CSR is the best format for `A * x`, and the one that most cuSPARSE routines work best with.
+
+The `cuSPARSE` module also provides wrappers of individual routines of NVIDIA's
+[cuSPARSE](https://docs.nvidia.com/cuda/cusparse/index.html) library.
 
 
 ## FFTs

@@ -289,3 +289,14 @@ for (sname, dname, elty, relty) in ((:cusolverSpScsrcholSolve, :cusolverSpScsrch
         end
     end
 end
+
+SparseQR(A::CuSparseMatrixCSR{<:BlasFloat}, index::Char='O') =
+    SparseQR(cuSPARSE.forwarding_view(SparseQR, A), index)
+SparseCholesky(A::Union{CuSparseMatrixCSC{<:BlasFloat},CuSparseMatrixCSR{<:BlasFloat}}, index::Char='O') =
+    SparseCholesky(cuSPARSE.forwarding_view(SparseCholesky, A), index)
+for f in (:spqr_analyse, :spqr_buffer, :spqr_factorise, :spqr_factorise_solve,
+          :spcholesky_analyse, :spcholesky_buffer, :spcholesky_factorise)
+    @eval function $f(F, A::Union{CuSparseMatrixCSC,CuSparseMatrixCSR}, args...)
+        $f(F, cuSPARSE.forwarding_view($f, A), args...)
+    end
+end

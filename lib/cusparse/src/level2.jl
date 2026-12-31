@@ -82,7 +82,7 @@ for (bname,aname,sname,elty) in ((:cusparseSbsrsv2_bufferSize, :cusparseSbsrsv2_
                       uplo::SparseChar,
                       diag::SparseChar,
                       alpha::Number,
-                      A::CuSparseMatrixBSR{$elty},
+                      A::CuSparseMatrixBSR{$elty,Cint},
                       X::CuVector{$elty};
                       index::SparseChar='O')
 
@@ -168,7 +168,7 @@ for (bname,fname,elty) in ((:cusparseSgemvi_bufferSize, :cusparseSgemvi, :Float3
         function gemvi!(transa::SparseChar,
                         alpha::Number,
                         A::CuMatrix{$elty},
-                        X::CuSparseVector{$elty},
+                        X::CuSparseVector{$elty,Cint},
                         beta::Number,
                         Y::CuVector{$elty};
                         index::SparseChar='O')
@@ -192,4 +192,11 @@ for (bname,fname,elty) in ((:cusparseSgemvi_bufferSize, :cusparseSgemvi, :Float3
             Y
         end
     end
+end
+
+function sv2!(transa::SparseChar, uplo::SparseChar, diag::SparseChar, alpha::Number, A::CuSparseMatrixBSR, X::CuVector; index::SparseChar='O')
+    sv2!(transa, uplo, diag, alpha, forwarding_view(sv2!, A), X; index)
+end
+function gemvi!(transa::SparseChar, alpha::Number, A::CuMatrix, X::CuSparseVector, beta::Number, Y::CuVector; index::SparseChar='O')
+    gemvi!(transa, alpha, A, forwarding_view(gemvi!, X), beta, Y; index)
 end
