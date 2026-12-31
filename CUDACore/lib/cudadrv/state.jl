@@ -73,7 +73,7 @@ mutable struct TaskLocalState
 end
 
 # get or create the task local state
-function task_local_state!(args...)
+function task_local_state!(args::Vararg{Any,N}) where {N}
     tls = task_local_storage()
     if haskey(tls, :CUDA)
         @inbounds(tls[:CUDA])::TaskLocalState
@@ -292,7 +292,7 @@ function device!(dev::CuDevice, flags=nothing)
     dev
 end
 
-function device!(f::Function, dev::CuDevice)
+function device!(f::F, dev::CuDevice) where {F<:Function}
     ctx = context(dev)
     context!(f, ctx)
 end
@@ -300,7 +300,7 @@ end
 ## integer device-based API
 
 device!(dev::Integer, flags=nothing) = device!(CuDevice(dev), flags)
-device!(f::Function, dev::Integer) = device!(f, CuDevice(dev))
+device!(f::F, dev::Integer) where {F<:Function} = device!(f, CuDevice(dev))
 
 
 ## math mode
