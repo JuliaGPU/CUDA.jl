@@ -234,7 +234,8 @@ function compiler_config(dev; kwargs...)
     h = hash(dev, hash(values(kwargs)))
     Base.@lock compiler_config_lock begin
         get!(_compiler_configs, h) do
-            check_ptxas_support(dev)
+            # there is no device when compiling for an explicit `arch`, e.g., ahead of time
+            dev === nothing || check_ptxas_support(dev)
             _compiler_config(dev; kwargs...)
         end
     end
