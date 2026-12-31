@@ -103,6 +103,31 @@ if :nvvm in codegens
         end
     end
 
+    # linking can remove the only use of a variable that is patched when loading the kernel
+    ignore_second(x::Float32, ::Int32) = x
+    const ignore_ltoir = let
+        (; GPUCompiler) = CUDACore
+        config = CUDACore.compiler_config(device(); kernel=false, name="ignore_second",
+                                          codegen=:nvvm)
+        job = GPUCompiler.CompilerJob(
+            GPUCompiler.methodinstance(typeof(ignore_second), Tuple{Float32,Int32}), config)
+        GPUCompiler.compile((obj, meta) -> obj, :obj, job)
+    end
+    struct IgnoringLibrary <: CUDA.DeviceLibrary end
+    CUDA.device_code(::IgnoringLibrary, arch) = CUDA.DeviceCode(:ltoir, ignore_ltoir)
+
+    @testset "unused relocations ($codegen)" for codegen in codegens
+        function kernel(y, x, name)
+            i = Int32(name === Symbol("some name"))
+            @inbounds y[] = CUDA.@devicecall IgnoringLibrary().ignore_second(
+                x::Float32, i::Int32)::Float32
+            return
+        end
+        y = CUDA.zeros(Float32)
+        @cuda codegen kernel(y, 2f0, Symbol("some name"))
+        @test Array(y)[] == 2f0
+    end
+
     # libraries in different formats, called from code that can throw
     @testset "PTX and LTO-IR ($codegen)" for codegen in codegens
         function kernel(y, x, i)

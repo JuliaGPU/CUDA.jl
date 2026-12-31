@@ -48,8 +48,9 @@ which can inline the functions they call. Code in the other formats, or called f
 compiled with LLVM's NVPTX back-end, is called as separate functions.
 
 Functions in LTO-IR can call functions from libraries in the other formats. The other way
-around, when the kernel is compiled with `codegen=:nvvm`, the function in LTO-IR is removed
-unless it is marked as used, e.g. with `__attribute__((used))` in CUDA C++.
+around, when the kernel is compiled with `codegen=:nvvm`, functions and variables in LTO-IR
+that only those libraries use are removed, unless they are marked as used, e.g. with
+`__attribute__((used))` in CUDA C++.
 
 Code that uses the device runtime, e.g. to launch kernels, needs it linked with
 `@cuda rdc=true` when it comes as a cubin or a fatbin, or as LTO-IR in a kernel compiled with
