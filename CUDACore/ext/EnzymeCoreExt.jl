@@ -138,12 +138,78 @@ function EnzymeCore.EnzymeRules.forward(config, ofn::Const{<:Type{CT}},
                    i -> zeroed_shadow(CT, ofn.val, uval, primargs))
 end
 
+@inline function check_const_dataref(config, uval::Const)
+    if EnzymeRules.needs_shadow(config) && !EnzymeRules.runtime_activity(config)
+        throw(ArgumentError("Cannot create an active `CuArray` shadow from a constant `DataRef` without runtime activity"))
+    end
+    return nothing
+end
+@inline check_const_dataref(config, uval) = nothing
+
+@inline function dataref_shadow_lane(config, uval::Const, i)
+    return (EnzymeRules.needs_primal(config) || i > 1) ? copy(uval.val) : uval.val
+end
+@inline function dataref_shadow_lane(config, uval::Union{Duplicated, DuplicatedNoNeed}, i)
+    need_p = EnzymeRules.needs_primal(config) && !(uval isa DuplicatedNoNeed)
+    return (need_p && uval.dval === uval.val) ? copy(uval.dval) : uval.dval
+end
+@inline function dataref_shadow_lane(config, uval::Union{BatchDuplicated, BatchDuplicatedNoNeed}, i)
+    dref = uval.dval[i]
+    need_p = EnzymeRules.needs_primal(config) && !(uval isa BatchDuplicatedNoNeed)
+    if need_p && dref === uval.val
+        return copy(dref)
+    end
+    for j in 1:(i - 1)
+        if uval.dval[j] === dref
+            return copy(dref)
+        end
+    end
+    return dref
+end
+
+@inline function dataref_used_in_shadows(config, uval::Const, ref)
+    return EnzymeRules.needs_shadow(config) && uval.val === ref
+end
+@inline function dataref_used_in_shadows(config, uval::Union{Duplicated, DuplicatedNoNeed}, ref)
+    return EnzymeRules.needs_shadow(config) && uval.dval === ref
+end
+@inline function dataref_used_in_shadows(config, uval::Union{BatchDuplicated, BatchDuplicatedNoNeed}, ref)
+    return EnzymeRules.needs_shadow(config) && any(d -> d === ref, uval.dval)
+end
+
+# `CuArray(::DataRef, dims)` takes ownership of its `DataRef` argument (attaching a finalizer
+# to release it). If this rule skips constructing either the primal or shadow `CuArray`,
+# release any unwrapped `DataRef` handle(s) so their parent buffer's refcount does not leak.
+@inline function release_unwrapped_datarefs!(config, uval)
+    has_primal_ref = !(uval isa DuplicatedNoNeed || uval isa BatchDuplicatedNoNeed)
+    need_p = EnzymeRules.needs_primal(config) && has_primal_ref
+    if !EnzymeRules.needs_primal(config) && has_primal_ref &&
+       !dataref_used_in_shadows(config, uval, uval.val)
+        CUDACore.unsafe_free!(uval.val)
+    end
+    if !EnzymeRules.needs_shadow(config)
+        if uval isa Duplicated || uval isa DuplicatedNoNeed
+            (need_p && uval.dval === uval.val) ||
+                CUDACore.unsafe_free!(uval.dval)
+        elseif uval isa BatchDuplicated || uval isa BatchDuplicatedNoNeed
+            for dref in uval.dval
+                (need_p && dref === uval.val) ||
+                    CUDACore.unsafe_free!(dref)
+            end
+        end
+    end
+    return nothing
+end
+
 # an array wrapping existing memory has the array wrapping the shadow memory as its shadow
 function EnzymeCore.EnzymeRules.forward(config, ofn::Const{<:Type{CT}},
         ::Type{RT}, uval::EnzymeCore.Annotation{DR}, args...; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT}
+    check_const_dataref(config, uval)
     primargs = map(arg -> arg.val, args)
-    forward_return(config, () -> ofn.val(uval.val, primargs...; kwargs...),
-                   i -> ofn.val(shadow_lane(config, uval, i), primargs...; kwargs...))
+    res = forward_return(config, () -> ofn.val(uval.val, primargs...; kwargs...),
+                         i -> ofn.val(dataref_shadow_lane(config, uval, i), primargs...; kwargs...))
+    release_unwrapped_datarefs!(config, uval)
+    return res
 end
 
 ## kernel launches
@@ -511,9 +577,12 @@ function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{R
 end
 
 function EnzymeCore.EnzymeRules.augmented_primal(config, ofn::Const{<:Type{CT}}, ::Type{RT}, uval::EnzymeCore.Annotation{DR}, args...; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT}
+    check_const_dataref(config, uval)
     primargs = map(arg -> arg.val, args)
-    augmented_return(config, RT, () -> ofn.val(uval.val, primargs...; kwargs...),
-                     i -> ofn.val(shadow_lane(config, uval, i), primargs...; kwargs...))
+    res = augmented_return(config, RT, () -> ofn.val(uval.val, primargs...; kwargs...),
+                           i -> ofn.val(dataref_shadow_lane(config, uval, i), primargs...; kwargs...))
+    release_unwrapped_datarefs!(config, uval)
+    return res
 end
 
 function EnzymeCore.EnzymeRules.reverse(config, ofn::Const{<:Type{CT}}, ::Type{RT}, tape, A::EnzymeCore.Annotation{DR}, args::Vararg{EnzymeCore.Annotation, N}; kwargs...) where {CT <: CuArray, DR <: CUDACore.DataRef, RT, N}

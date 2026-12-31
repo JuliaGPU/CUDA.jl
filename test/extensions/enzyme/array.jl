@@ -41,6 +41,22 @@ end
     Enzyme.autodiff(Forward, double_reshaped!, Const, Duplicated(A, dA))
     @test all(A .≈ 2)
     @test all(dA .≈ 2)
+
+    # Returning a reshaped shadow without the primal must not leak the primal DataRef.
+    fwd_reshape_only(X, dX) =
+        Enzyme.autodiff(Forward, x -> reshape(x, 8, 8), Duplicated, Duplicated(X, dX))[1]
+    B = CUDA.ones(64)
+    dB = CUDA.ones(64)
+    dres = fwd_reshape_only(B, dB)
+    GC.gc(true)
+    CUDA.reclaim()
+    @test B.data.rc.count[] == 1
+    @test dB.data.rc.count[] == 2
+    dres = nothing
+    GC.gc(true)
+    CUDA.reclaim()
+    @test B.data.rc.count[] == 1
+    @test dB.data.rc.count[] == 1
 end
 
 @testset "Forward Fill!" begin
