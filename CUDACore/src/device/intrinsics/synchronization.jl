@@ -145,35 +145,19 @@ export cluster_arrive, cluster_arrive_relaxed, cluster_wait
 
 # These intrinsics only exist in LLVM 17+, so `ccall(intr, llvmcall, ...)` cannot be
 # used here: on older LLVM (Julia <= 1.11) the unknown name demotes to a runtime trap.
-# A declaration passes through to the NVPTX back end on every version, but must spell
-# out the attributes the loaded LLVM can't infer: `convergent`, plus `nomerge` to stop
-# pre-17 SimplifyCFG from merging the calls across branches.
-@device_function @llvmgenerated builder function cluster_barrier(::Val{barrier})::Nothing where {barrier}
-    mod = current_module(builder)
-    intr_name = "llvm.nvvm.barrier.cluster.$barrier"
-    intr_typ = LLVM.FunctionType(LLVM.VoidType())
-    intr = get!(mod.functions, intr_name) do
-        f = LLVM.Function(mod, intr_name, intr_typ)
-        for kind in (:convergent, :nomerge, :nounwind)
-            push!(f.function_attributes, EnumAttribute(kind))
-        end
-        f
-    end
-    call!(builder, intr_typ, intr)
-    nothing
-end
 for (fn, barrier) in ["cluster_arrive" => "arrive",
                       "cluster_wait"   => "wait"]
+    intr = Val(Symbol("llvm.nvvm.barrier.cluster.$barrier"))
     @eval @device_function @inline function $(Symbol(fn))()
         require_sm_90()
-        cluster_barrier($(Val(Symbol(barrier))))
+        nvvm_call($intr, Val(collective), Nothing, Tuple{})
     end
 end
 @device_function @inline function cluster_arrive_relaxed()
     # PTX ISA 7.8 only has the regular arrive, with stronger release semantics
     ptx_isa_version() >= sv"8.0" || return cluster_arrive()
     require_sm_90()
-    cluster_barrier(Val(Symbol("arrive.relaxed")))
+    nvvm_call(Val(:var"llvm.nvvm.barrier.cluster.arrive.relaxed"), Val(collective), Nothing, Tuple{})
 end
 
 ## memory fences

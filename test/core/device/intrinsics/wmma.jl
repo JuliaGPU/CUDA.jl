@@ -59,6 +59,9 @@ for op in wmma_ops, shape in op.shapes,
     fragments[key] = min(get(fragments, key, op.cap), op.cap)
 end
 
+# GPUCompiler's NVVM back-end requires libNVVM from CUDA 13.5
+const codegens = CUDACore.compiler_version() >= v"13.5" ? (:nvptx, :nvvm) : (:nvptx,)
+
 # Launch `kernel` if the device supports `cap`. Otherwise compile it (through ptxas) for the
 # oldest architecture that supports it and the toolkit can target, so that every wrapper is
 # checked against LLVM's definition of its intrinsic, whatever the device.
@@ -458,6 +461,59 @@ end
     b = Fragment{8, 8, 4, 1, Float64, ColMajor, MatrixB}((0.0,))
     c = Fragment{8, 8, 4, 2, Float64, Unspecified, Accumulator}((0.0, 0.0))
     @test_throws "Float64 operations support" mma(a, b, c, Config{8, 8, 4, Float64}, RoundNearestTiesAway)
+end
+
+################################################################################
+
+# All threads of a warp have to execute WMMA operations together, even if only some of them
+# use the result, but LLVM doesn't know that of the intrinsics.
+@testset "divergent control flow" begin
+    @inline function product(a)
+        conf = Config{16, 16, 16, Float32}
+        a_frag = load_a(pointer(a), 16, ColMajor, conf)
+        b_frag = load_b(pointer(a), 16, ColMajor, conf)
+        return mma(a_frag, b_frag, fill_c(0f0, conf), conf)
+    end
+
+    # LLVM 15 used to sink the operations into the branch
+    @testset "use in a branch: $codegen" for codegen in codegens
+        function kernel(a, result)
+            d_frag = product(a)
+            if laneid() == 1
+                @inbounds result[] = d_frag.x[1]
+            end
+            return
+        end
+        function reference(a, expected)
+            @inbounds expected[laneid()] = product(a).x[1]
+            return
+        end
+        a = CuArray(Float16.(reshape((1:256) .% 7, 16, 16)))
+        result, expected = CUDA.zeros(Float32), CUDA.zeros(Float32, 32)
+        @cuda threads=32 codegen=codegen kernel(a, result)
+        @cuda threads=32 codegen=codegen reference(a, expected)
+        @test Array(result)[] == Array(expected)[1] != 0
+    end
+
+    # LLVM used to merge identical operations in the arms of a branch
+    @testset "identical operations in both arms: $codegen" for codegen in codegens
+        @inline function store_product(a, d)
+            store_d(pointer(d), product(a), 16, ColMajor, Config{16, 16, 16, Float32})
+        end
+        function kernel(a, d)
+            if laneid() == 1
+                store_product(a, d)
+            else
+                store_product(a, d)
+            end
+            return
+        end
+        tt = Tuple{CuDeviceVector{Float16, AS.Global}, CuDeviceVector{Float32, AS.Global}}
+        ptx = sprint(io -> CUDA.code_ptx(io, kernel, tt; codegen))
+        for op in ("load.a", "load.b", "mma", "store.d")
+            @test count("wmma.$op.sync", ptx) == 2
+        end
+    end
 end
 
 ################################################################################

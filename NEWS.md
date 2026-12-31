@@ -153,6 +153,10 @@ when kernels print a lot
   the arrays captured by the function of `call`, also if `kernel` was compiled for another
   call.
 - Enzyme's reverse mode supports kernels whose function captures arrays that are constant.
+- Using the result of `WMMA.mma` in only some of the threads of a warp no longer returns
+  garbage on Julia 1.10, where LLVM moved the operation into the branch, and identical WMMA
+  operations in both arms of a branch are no longer merged. Functions that contain WMMA
+  operations still have to be inlined into the function with the branch.
 
 *Minor changes*:
 
