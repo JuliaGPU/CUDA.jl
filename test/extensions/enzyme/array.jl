@@ -102,3 +102,12 @@ pairalloc(x) = CuArray{FloatPair, 1, CUDA.DeviceMemory}(undef, (x,))
     tape, prim, shad = fwd(Const(pairalloc), Const(10))
     @test all(==(FloatPair(0, 0)), Array(shad))
 end
+
+copy_first(x) = first(Array(x))
+
+@testset "Forward copy" begin
+    A = CuArray([2.0, 3.0])
+    dA = CuArray([5.0, 7.0])
+    @test Enzyme.autodiff(Forward, copy_first, Duplicated(A, dA))[1] ≈ 5.0
+    @test Enzyme.autodiff(set_runtime_activity(Forward), copy_first, Duplicated(A, dA))[1] ≈ 5.0
+end

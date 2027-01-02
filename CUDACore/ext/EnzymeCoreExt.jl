@@ -16,6 +16,9 @@ end
 function EnzymeCore.EnzymeRules.inactive_noinl(::typeof(CUDACore.device_synchronize), args...)
     return nothing
 end
+function EnzymeCore.EnzymeRules.inactive(::typeof(CUDACore.task_local_state), args...)
+    return nothing
+end
 function EnzymeCore.EnzymeRules.inactive(::typeof(CUDACore.launch_configuration), args...; kwargs...)
     return nothing
 end
